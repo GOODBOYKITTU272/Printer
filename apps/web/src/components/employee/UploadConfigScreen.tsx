@@ -10,10 +10,10 @@ import {
   FileText,
   History,
   Image as ImageIcon,
-  Upload,
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
+import { HeroLandingStage } from "@/components/employee/HeroLandingStage";
 import { PrintPreviewPane } from "@/components/employee/PrintPreviewPane";
 import { PrintSettingsPanel } from "@/components/employee/PrintSettingsPanel";
 import {
@@ -552,78 +552,89 @@ export function UploadConfigScreen({
 
   return (
     <div
-      className={`min-h-[100dvh] flex flex-col mx-auto bg-[#F5F5F5] transition-all ${
-        hasFile ? "max-w-5xl" : "max-w-lg"
+      className={`min-h-[100dvh] flex flex-col transition-colors ${
+        hasFile ? "bg-[#F5F5F5]" : "bg-[#071221] text-white"
       }`}
     >
-      {/* Branded ApplyWizz Snap Header */}
-      <header className="sticky top-0 z-20 bg-[#0B1D33] text-white px-4 py-3 flex items-center justify-between gap-2 shadow-xs">
-        <ApplyWizzLogo dark subtitle="SNAP" />
+      {/* Full-Width Branded ApplyWizz Snap Header */}
+      <header className="sticky top-0 z-20 bg-[#0B1D33] border-b border-[#1A355A] text-white shadow-xs">
+        <div
+          className={`mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2 ${
+            hasFile ? "max-w-5xl" : "max-w-7xl"
+          }`}
+        >
+          <ApplyWizzLogo dark subtitle="SNAP" />
 
-        <div className="flex items-center gap-2 shrink-0">
-          <Link
-            href="/history"
-            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition"
-          >
-            <History className="w-3.5 h-3.5 text-[#29FE29]" />
-            My Prints
-          </Link>
-          <span className="text-xs font-medium text-white/75">1/2</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/history"
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition"
+            >
+              <History className="w-3.5 h-3.5 text-[#29FE29]" />
+              My Prints
+            </Link>
+            <span className="text-xs font-medium text-white/75">1/2</span>
+          </div>
         </div>
       </header>
 
       {/* Scrollable Body */}
-      <main className="flex-1 px-4 py-4 space-y-4">
-        {/* Immediate Printer Status */}
-        {!systemStatus ? (
-          <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 text-xs text-[#475569]">
-            Checking office printers on ITS-WIFI...
-          </div>
-        ) : targetPrinterOffline ? (
-          <div className="rounded-2xl bg-[#FF5C5C]/12 border border-[#FF5C5C]/40 p-3.5 space-y-2.5 text-xs">
-            <div className="flex items-start gap-2.5 text-[#1E1E1E]">
-              <AlertTriangle className="w-4 h-4 text-[#FF5C5C] shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-[#B91C1C]">
-                  {!agentOnline
-                    ? "Office Print PC is currently OFF"
-                    : routing.targetPrinter === "hp_m208dw"
-                      ? "HP LaserJet M208dw is currently OFF"
-                      : "Epson EcoTank L8050 is currently OFF"}
-                </div>
-                <div className="text-[#475569] mt-0.5">
-                  Switch it on to print right away (updates automatically), or
-                  queue your file and get emailed when printed.
+      <main
+        className={`flex-1 w-full mx-auto px-4 md:px-8 py-5 md:py-7 space-y-4 ${
+          hasFile ? "max-w-5xl" : "max-w-7xl"
+        }`}
+      >
+        {/* Immediate Printer Status (when configuring uploaded file) */}
+        {hasFile &&
+          (!systemStatus ? (
+            <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 text-xs text-[#475569]">
+              Checking office printers on ITS-WIFI...
+            </div>
+          ) : targetPrinterOffline ? (
+            <div className="rounded-2xl bg-[#FF5C5C]/12 border border-[#FF5C5C]/40 p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-start gap-2.5 text-[#1E1E1E]">
+                <AlertTriangle className="w-4 h-4 text-[#FF5C5C] shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-[#B91C1C]">
+                    {!agentOnline
+                      ? "Office Print PC is currently OFF"
+                      : routing.targetPrinter === "hp_m208dw"
+                        ? "HP LaserJet M208dw is currently OFF"
+                        : "Epson EcoTank L8050 is currently OFF"}
+                  </div>
+                  <div className="text-[#475569] mt-0.5">
+                    Switch it on to print right away (updates automatically), or
+                    queue your file and get emailed when printed.
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <label className="flex items-center gap-2.5 bg-white border border-[#E2E8F0] rounded-xl px-3 py-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={queueIfOffline}
-                onChange={(e) => setQueueIfOffline(e.target.checked)}
-                className="w-4 h-4 accent-[#2C76FF]"
-              />
-              <span className="font-semibold text-[#1E1E1E]">
-                Queue anyway &amp; email me when ready (2h hold)
-              </span>
-            </label>
-          </div>
-        ) : (
-          <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 font-semibold text-[#1E1E1E]">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#29FE29] ring-2 ring-[#29FE29]/30" />
-              Printers Ready on ITS-WIFI • A4 Tray Loaded
+              <label className="flex items-center gap-2.5 bg-white border border-[#E2E8F0] rounded-xl px-3 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={queueIfOffline}
+                  onChange={(e) => setQueueIfOffline(e.target.checked)}
+                  className="w-4 h-4 accent-[#2C76FF]"
+                />
+                <span className="font-semibold text-[#1E1E1E]">
+                  Queue anyway &amp; email me when ready (2h hold)
+                </span>
+              </label>
             </div>
-            {(hpQueueCount > 0 || epsonQueueCount > 0) && (
-              <StatusBadge tone="primary">
-                <Clock className="w-3 h-3" />
-                {hpQueueCount + epsonQueueCount} in queue
-              </StatusBadge>
-            )}
-          </div>
-        )}
+          ) : (
+            <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-[#1E1E1E]">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#29FE29] ring-2 ring-[#29FE29]/30" />
+                Printers Ready on ITS-WIFI • A4 Tray Loaded
+              </div>
+              {(hpQueueCount > 0 || epsonQueueCount > 0) && (
+                <StatusBadge tone="primary">
+                  <Clock className="w-3 h-3" />
+                  {hpQueueCount + epsonQueueCount} in queue
+                </StatusBadge>
+              )}
+            </div>
+          ))}
 
         {/* Hidden File Input */}
         <input
@@ -638,32 +649,23 @@ export function UploadConfigScreen({
         />
 
         {!hasFile ? (
-          <section aria-label="Document upload" className="space-y-3">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full rounded-2xl border-2 border-dashed border-[#2C76FF]/40 bg-white p-8 text-center hover:border-[#2C76FF] hover:bg-[#EFFBFF]/40 transition cursor-pointer"
-            >
-              <div className="mx-auto w-14 h-14 rounded-2xl bg-[#EFFBFF] text-[#2C76FF] flex items-center justify-center mb-3">
-                <Upload className="w-6 h-6" />
-              </div>
-              <div className="text-base font-bold text-[#1E1E1E]">
-                {inspecting
-                  ? "Inspecting page size & orientation..."
-                  : "Tap to upload PDF or Image"}
-              </div>
-              <div className="text-xs text-[#64748B] mt-1">
-                PDF, JPG, PNG, WEBP • Max {MAX_FILE_MB} MB • Auto-detects A4,
-                Letter, Portrait &amp; Landscape
-              </div>
-            </button>
-
-            {fileError && (
-              <p className="text-xs font-semibold text-[#B91C1C] bg-[#FF5C5C]/15 border border-[#FF5C5C]/40 px-3 py-2 rounded-xl">
-                {fileError}
-              </p>
-            )}
-          </section>
+          <HeroLandingStage
+            systemStatus={systemStatus}
+            agentOnline={agentOnline}
+            hpOnline={hpOnline}
+            epsonOnline={epsonOnline}
+            hpQueueCount={hpQueueCount}
+            epsonQueueCount={epsonQueueCount}
+            colorMode={colorMode}
+            onSelectColorMode={handleColorChange}
+            targetPrinterOffline={targetPrinterOffline}
+            queueIfOffline={queueIfOffline}
+            onQueueIfOfflineChange={setQueueIfOffline}
+            inspecting={inspecting}
+            fileError={fileError}
+            onOpenFilePicker={() => fileInputRef.current?.click()}
+            onDropFile={(file) => void handleFileSelect(file)}
+          />
         ) : (
           /* Chrome / Windows Ctrl+P Split Dialog Layout */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -808,23 +810,27 @@ export function UploadConfigScreen({
         )}
       </main>
 
-      {/* Sticky Thumb-Friendly CTA */}
-      <footer className="sticky bottom-0 z-20 bg-white/95 backdrop-blur border-t border-[#E2E8F0] px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
-        <Button
-          fullWidth
-          disabled={!canContinue}
-          onClick={() => void handleContinue()}
-          className="min-h-[48px] text-base"
-        >
-          {uploading
-            ? "Uploading Document..."
-            : targetPrinterOffline && !queueIfOffline
-              ? "Printer Off — Enable Queue Above"
-              : hasFile && rangeCheck.ok
-                ? `Continue (${layoutSummary.physicalSheets} A4 ${layoutSummary.physicalSheets === 1 ? "sheet" : "sheets"}) →`
-                : "Continue →"}
-        </Button>
-      </footer>
+      {/* Sticky Thumb-Friendly CTA (Shown once a file is loaded) */}
+      {hasFile && (
+        <footer className="sticky bottom-0 z-20 bg-white/95 backdrop-blur border-t border-[#E2E8F0]">
+          <div className="max-w-5xl mx-auto px-4 md:px-8 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
+            <Button
+              fullWidth
+              disabled={!canContinue}
+              onClick={() => void handleContinue()}
+              className="min-h-[48px] text-base"
+            >
+              {uploading
+                ? "Uploading Document..."
+                : targetPrinterOffline && !queueIfOffline
+                  ? "Printer Off — Enable Queue Above"
+                  : rangeCheck.ok
+                    ? `Continue (${layoutSummary.physicalSheets} A4 ${layoutSummary.physicalSheets === 1 ? "sheet" : "sheets"}) →`
+                    : "Continue →"}
+            </Button>
+          </div>
+        </footer>
+      )}
 
       {previewOpen && (
         <DocumentPreviewModal

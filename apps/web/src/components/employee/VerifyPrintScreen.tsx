@@ -301,37 +301,47 @@ export function VerifyPrintScreen({
     ["completed", "failed", "rejected", "expired"].includes(submittedJob.status);
 
   return (
-    <div className="min-h-[100dvh] flex flex-col max-w-md mx-auto bg-[#F5F5F5]">
-      {/* Branded Header */}
-      <header className="sticky top-0 z-20 bg-[#0B1D33] text-white px-4 py-3 flex items-center justify-between gap-2">
-        {!submittedJob ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white cursor-pointer"
+    <div className="min-h-[100dvh] flex flex-col bg-[#F5F5F5]">
+      {/* Branded Full-Width Header */}
+      <header className="sticky top-0 z-20 bg-[#0B1D33] text-white border-b border-[#1A355A]">
+        <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2">
+          {!submittedJob ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back
+            </button>
+          ) : (
+            <ApplyWizzLogo dark subtitle="SNAP" />
+          )}
+
+          {!submittedJob && <ApplyWizzLogo dark subtitle="SNAP" />}
+
+          <Link
+            href="/history"
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
           >
-            <ArrowLeft className="w-4 h-4" />
-            Back
-          </button>
-        ) : (
-          <ApplyWizzLogo dark subtitle="PRINT" />
-        )}
-
-        {!submittedJob && <ApplyWizzLogo dark subtitle="PRINT" />}
-
-        <Link
-          href="/history"
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
-        >
-          <History className="w-3.5 h-3.5 text-[#29FE29]" />
-          My Prints
-        </Link>
+            <History className="w-3.5 h-3.5 text-[#29FE29]" />
+            My Prints
+          </Link>
+        </div>
       </header>
 
-      <main className="flex-1 px-4 py-4 space-y-4">
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 md:px-8 py-5">
+        <div
+          className={
+            !submittedJob
+              ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+              : "max-w-2xl mx-auto space-y-4"
+          }
+        >
         {/* Job Summary Pill */}
         {!isCompleted && (
-          <Card className="p-3.5 space-y-2">
+          <div className={!submittedJob ? "lg:col-span-5" : ""}>
+          <Card className="p-4 space-y-2.5">
             <div className="text-sm font-bold truncate text-[#1E1E1E]">
               {draft.fileName}
             </div>
@@ -378,10 +388,12 @@ export function VerifyPrintScreen({
               )}
             </div>
           </Card>
+          </div>
         )}
 
         {/* Auth / OTP Card */}
         {!submittedJob && (
+          <div className="lg:col-span-7">
           <Card className="space-y-3.5">
             <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
               Verify Work Email
@@ -505,6 +517,7 @@ export function VerifyPrintScreen({
               </p>
             )}
           </Card>
+          </div>
         )}
 
         {/* Dedicated PRINT DONE Screen */}
@@ -680,10 +693,12 @@ export function VerifyPrintScreen({
             </div>
           </Card>
         )}
+        </div>
       </main>
 
       {/* Sticky Bottom Action */}
-      <footer className="sticky bottom-0 z-20 bg-white/95 backdrop-blur border-t border-[#E2E8F0] px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] space-y-2">
+      <footer className="sticky bottom-0 z-20 bg-white/95 backdrop-blur border-t border-[#E2E8F0]">
+        <div className="max-w-5xl mx-auto px-4 md:px-8 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] space-y-2">
         {!submittedJob ? (
           <Button
             fullWidth
@@ -735,6 +750,7 @@ export function VerifyPrintScreen({
             </Button>
           </div>
         )}
+        </div>
       </footer>
 
       <PrintConfirmationDialog

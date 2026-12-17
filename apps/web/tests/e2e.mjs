@@ -843,7 +843,72 @@ async function run() {
     });
     console.log("20. [PASS] Advanced Windows Ctrl+P N-up/Scale/Odd/Short-edge duplex persisted & claimed by agent");
 
-    console.log("\nALL 20 REAL END-TO-END TESTS PASSED!");
+    // Test 21: Responsive UI Routes & Static Media Assets (/snap-intro.mp4, /pdf.worker.min.mjs, /history, /operator, /admin/login)
+    for (const route of ["/", "/history", "/operator", "/admin/login", "/snap-intro.mp4", "/pdf.worker.min.mjs"]) {
+      const r = await fetch(`${BASE_URL}${route}`);
+      assert.equal(r.status, 200, `${route} must return HTTP 200`);
+    }
+    const homeHtml = await (await fetch(`${BASE_URL}/`)).text();
+    assert.ok(homeHtml.includes("snap-intro.mp4"), "Home page should reference /snap-intro.mp4 hero video");
+    assert.ok(homeHtml.includes("max-w-7xl"), "Home landing should use wide laptop responsive container max-w-7xl");
+    console.log("21. [PASS] Hero /snap-intro.mp4, wide responsive containers & public routes return HTTP 200");
+
+    // Test 22: Real-world Unsupported File Types & Unicode Filename Sanitization
+    const xlsxReject = await fetch(`${BASE_URL}/api/uploads/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: "AttendanceMusterReport_2026-12-01_to_2026-12-31.xlsx",
+        fileMime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        fileSizeBytes: 25701,
+        sourcePageCount: 1,
+      }),
+    });
+    assert.equal(xlsxReject.status, 400, "Excel .xlsx MIME must be rejected server-side");
+
+    const zipReject = await fetch(`${BASE_URL}/api/uploads/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: "repo-quality-evaluation-measure-ext.zip",
+        fileMime: "application/zip",
+        fileSizeBytes: 482307,
+        sourcePageCount: 1,
+      }),
+    });
+    assert.equal(zipReject.status, 400, "Archive .zip MIME must be rejected server-side");
+
+    const oversizedReject = await fetch(`${BASE_URL}/api/uploads/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: "Huge.pdf",
+        fileMime: "application/pdf",
+        fileSizeBytes: 30 * 1024 * 1024,
+        sourcePageCount: 5,
+      }),
+    });
+    assert.equal(oversizedReject.status, 400, "Files > 25 MB must be rejected server-side");
+
+    const unicodePngPrep = await fetch(`${BASE_URL}/api/uploads/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: "Don’t reset. Rise. Staircase of progress.png",
+        fileMime: "image/png",
+        fileSizeBytes: 1877702,
+        sourcePageCount: 1,
+      }),
+    });
+    assert.equal(unicodePngPrep.status, 200, "Unicode-named PNG must be accepted");
+    const unicodePrepBody = await unicodePngPrep.json();
+    assert.ok(
+      unicodePrepBody.storagePath.endsWith("Don_t_reset._Rise._Staircase_of_progress.png"),
+      `Unexpected sanitized storagePath: ${unicodePrepBody.storagePath}`
+    );
+    console.log("22. [PASS] .xlsx/.zip/>25MB rejected cleanly & curly-apostrophe PNG path sanitized");
+
+    console.log("\nALL 22 REAL END-TO-END TESTS PASSED!");
   } catch (err) {
     console.error("\nE2E TEST FAILED:", err);
     console.error("Server logs:\n", serverLogs);

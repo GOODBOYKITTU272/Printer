@@ -150,37 +150,39 @@ export default function MyPrintsHistoryPage() {
           : [...inProgress, ...delivered, ...undelivered];
 
   return (
-    <div className="min-h-[100dvh] flex flex-col max-w-md mx-auto bg-[#F5F5F5]">
-      <header className="sticky top-0 z-20 bg-[#0B1D33] text-white px-4 py-3 flex items-center justify-between gap-2">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          New Print
-        </Link>
-        <ApplyWizzLogo dark subtitle="MY PRINTS" />
-        {authenticated ? (
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            aria-label="Logout"
-            className="min-h-[34px] px-2 text-xs text-white/80 hover:text-white cursor-pointer"
+    <div className="min-h-[100dvh] flex flex-col bg-[#F5F5F5]">
+      <header className="sticky top-0 z-20 bg-[#0B1D33] text-white border-b border-[#1A355A]">
+        <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white"
           >
-            <LogOut className="w-4 h-4" />
-          </button>
-        ) : (
-          <span className="w-8" />
-        )}
+            <ArrowLeft className="w-4 h-4" />
+            New Print
+          </Link>
+          <ApplyWizzLogo dark subtitle="MY PRINTS" />
+          {authenticated ? (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              aria-label="Logout"
+              className="min-h-[34px] px-2 text-xs text-white/80 hover:text-white cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          ) : (
+            <span className="w-8" />
+          )}
+        </div>
       </header>
 
-      <main className="flex-1 px-4 py-4 space-y-4">
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 md:px-8 py-5 space-y-4">
         {loading ? (
           <Card className="py-10 text-center text-sm text-[#64748B]">
             Loading your print history...
           </Card>
         ) : !authenticated ? (
-          <Card className="space-y-4">
+          <Card className="space-y-4 max-w-md mx-auto">
             <div>
               <h1 className="text-base font-bold text-[#1E1E1E]">
                 Sign in to view My Prints
@@ -279,7 +281,7 @@ export default function MyPrintsHistoryPage() {
                 </Link>
               </Card>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {visibleJobs.map((job) => (
                   <Card key={job.id} className="p-3.5 space-y-2">
                     <div className="flex items-start justify-between gap-2">

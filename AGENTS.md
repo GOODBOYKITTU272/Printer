@@ -16,6 +16,7 @@ Read these living source-of-truth documents in order before writing or modifying
 5. [docs/BACKEND_SCHEMA.md](docs/BACKEND_SCHEMA.md) — PostgreSQL DDL, indexes, RLS rules, storage lifecycle, API map.
 6. [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) — Exact 8-phase build order and Done Criteria.
 7. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — High-level system topology, folder layout, and deployment overview.
+8. [docs/TEST_SCENARIOS.md](docs/TEST_SCENARIOS.md) — Mandatory Pre-Push test cases matrix (must stay updated and green before any push).
 
 Inspect existing components, types, and utilities before creating new ones.
 
@@ -81,3 +82,4 @@ Do NOT do any of the following without explicit user approval:
 - Enable automatic duplex on `Epson L8050`.
 - Store uploaded employee documents permanently or log document contents.
 - Push directly to production or run destructive DB migrations without reviewing.
+- Commit or push new changes to GitHub before adding/updating test scenarios in [docs/TEST_SCENARIOS.md](docs/TEST_SCENARIOS.md), running all unit + E2E tests cleanly on local, and receiving owner sign-off after physical review.
