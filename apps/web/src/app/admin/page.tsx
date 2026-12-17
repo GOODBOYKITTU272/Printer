@@ -500,13 +500,14 @@ export default function AdminDashboardPage() {
                   <th className="px-4 py-3 font-semibold">Printer</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 font-semibold">Time</th>
+                  <th className="px-4 py-3 font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {recent.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-4 py-6 text-center text-[#64748B]"
                     >
                       No print jobs recorded yet.
@@ -545,6 +546,20 @@ export default function AdminDashboardPage() {
                       </td>
                       <td className="px-4 py-3 text-[#64748B]">
                         {new Date(job.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3">
+                        {job.status === "queued" ? (
+                          <button
+                            type="button"
+                            disabled={busyJobId === job.id}
+                            onClick={() => void handleReject(job.id)}
+                            className="px-2.5 py-1 rounded-full bg-[#FF5C5C]/15 text-[#B91C1C] font-semibold hover:bg-[#FF5C5C]/25 cursor-pointer disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        ) : (
+                          <span className="text-[#94A3B8]">—</span>
+                        )}
                       </td>
                     </tr>
                   ))

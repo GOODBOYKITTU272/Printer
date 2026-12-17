@@ -47,9 +47,11 @@ def test_convert_image_to_a4_pdf(tmp_path: Path):
 
 def test_epson_always_forces_simplex():
     settings = build_sumatra_settings("epson_l8050", "color", "double", 2)
+    assert "fit" in settings
     assert "simplex" in settings
     assert "duplex" not in settings
 
     hp_settings = build_sumatra_settings("hp_m208dw", "bw", "double", 3)
+    assert "fit" in hp_settings
     assert "duplexlong" in hp_settings
     assert "monochrome" in hp_settings

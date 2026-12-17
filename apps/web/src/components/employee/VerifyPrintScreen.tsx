@@ -353,6 +353,12 @@ export function VerifyPrintScreen({
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && email.trim() && cooldown === 0 && !sendingOtp) {
+                          e.preventDefault();
+                          void handleSendOtp();
+                        }
+                      }}
                       placeholder={`name@${ALLOWED_EMAIL_DOMAIN}`}
                       className="min-w-0 flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] text-base focus:outline-none focus:border-[#2C76FF]"
                     />
@@ -403,6 +409,13 @@ export function VerifyPrintScreen({
                           onKeyDown={(e) => {
                             if (e.key === "Backspace" && !digit && i > 0) {
                               otpInputsRef.current[i - 1]?.focus();
+                            } else if (
+                              e.key === "Enter" &&
+                              otpDigits.join("").length === 6 &&
+                              !submitting
+                            ) {
+                              e.preventDefault();
+                              void handleVerifyAndPrint();
                             }
                           }}
                           className="h-12 text-center font-mono text-lg font-bold rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] focus:outline-none focus:border-[#2C76FF]"

@@ -25,7 +25,7 @@ def build_sumatra_settings(
     Build SumatraPDF -print-settings flags.
     Hardware invariant: Epson L8050 never receives duplex flags (prevents manual-flip popup).
     """
-    parts = [f"{copies}x"]
+    parts = ["fit", f"{copies}x"]
 
     if target_printer == "epson_l8050":
         parts.append("simplex")
@@ -109,7 +109,8 @@ def dispatch_print_job(
         )
 
     # Watch Windows spooler queue until job clears or errors out
-    deadline = time.monotonic() + cfg.spooler_timeout_seconds
+    start_time = time.monotonic()
+    deadline = start_time + cfg.spooler_timeout_seconds
     tracked_job_id: str | None = None
     saw_job = False
 
@@ -132,7 +133,7 @@ def dispatch_print_job(
                     windows_job_id=tracked_job_id,
                     error_message=f"{printer_name} stalled: {matching[0].get('JobStatus')}",
                 )
-        elif not jobs and time.monotonic() + cfg.spooler_timeout_seconds - deadline > 4:
+        elif not jobs and (time.monotonic() - start_time) > 4:
             # Fast spooler already flushed job before first poll
             break
 

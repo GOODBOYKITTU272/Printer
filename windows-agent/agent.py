@@ -3,10 +3,12 @@
 import argparse
 import logging
 import os
+import platform
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import IO
 import requests
 
 from config import AgentConfig
@@ -21,21 +23,57 @@ logging.basicConfig(
 log = logging.getLogger("applywizz-agent")
 
 
-def acquire_pid_lock(lock_path: Path) -> None:
-    """Prevent duplicate agent instances on the same Windows PC."""
-    if lock_path.exists():
-        try:
-            old_pid = int(lock_path.read_text().strip())
-            if old_pid != os.getpid():
-                os.kill(old_pid, 0)
-                raise RuntimeError(f"Another agent instance (PID {old_pid}) is already running")
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            raise RuntimeError("Another agent instance appears to be running")
-        except ValueError:
-            pass
-    lock_path.write_text(str(os.getpid()))
+_LOCK_HANDLE: IO[str] | None = None
+
+
+def acquire_instance_lock(lock_path: Path) -> None:
+    """
+    Acquire an OS-enforced non-blocking file lock so only one agent runs.
+    OS automatically releases the lock on crash or power loss (no stale PID bugs).
+    """
+    global _LOCK_HANDLE
+    handle = lock_path.open("a+")
+    try:
+        if platform.system() == "Windows":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        raise RuntimeError("Another ApplyWizz Print Agent instance is already running") from exc
+
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()))
+    handle.flush()
+    _LOCK_HANDLE = handle
+
+
+def release_instance_lock() -> None:
+    global _LOCK_HANDLE
+    if _LOCK_HANDLE is None:
+        return
+    try:
+        if platform.system() == "Windows":
+            import msvcrt
+
+            _LOCK_HANDLE.seek(0)
+            msvcrt.locking(_LOCK_HANDLE.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(_LOCK_HANDLE.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        _LOCK_HANDLE.close()
+    finally:
+        _LOCK_HANDLE = None
 
 
 def send_heartbeat(cfg: AgentConfig) -> None:
@@ -151,8 +189,8 @@ def main() -> int:
         print("Epson L8050:", probe_printer_health(cfg.epson_printer_name, cfg.epson_ip))
         return 0
 
-    lock_path = cfg.temp_dir / "agent.pid"
-    acquire_pid_lock(lock_path)
+    lock_path = cfg.temp_dir / "agent.lock"
+    acquire_instance_lock(lock_path)
 
     stop_event = threading.Event()
     hb_thread = threading.Thread(
@@ -174,7 +212,7 @@ def main() -> int:
                 time.sleep(3.0)
     finally:
         stop_event.set()
-        lock_path.unlink(missing_ok=True)
+        release_instance_lock()
 
     return 0
 
