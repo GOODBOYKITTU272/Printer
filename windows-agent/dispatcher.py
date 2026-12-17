@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from config import AgentConfig
-from printer_health import read_snmp_page_count
+from printer_health import NO_WINDOW_FLAG, read_snmp_page_count
 
 
 @dataclass
@@ -49,6 +49,7 @@ def _list_print_jobs(printer_name: str) -> list[dict]:
         text=True,
         timeout=5,
         check=False,
+        creationflags=NO_WINDOW_FLAG,
     )
     raw = res.stdout.strip()
     if not raw:
@@ -101,7 +102,14 @@ def dispatch_print_job(
         str(pdf_path),
     ]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        creationflags=NO_WINDOW_FLAG,
+    )
     if proc.returncode != 0:
         return DispatchResult(
             success=False,

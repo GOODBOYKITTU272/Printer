@@ -8,6 +8,9 @@ import subprocess
 from typing import Any
 
 
+NO_WINDOW_FLAG: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def tcp_probe(ip: str, ports: tuple[int, ...] = (9100, 631), timeout: float = 1.5) -> bool:
     """Check if printer IP responds on Raw 9100 or IPP 631."""
     if not ip:
@@ -35,11 +38,15 @@ def query_windows_printer(printer_name: str) -> dict[str, Any] | None:
             ["powershell", "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=10,
             check=False,
+            creationflags=NO_WINDOW_FLAG,
         )
         if res.returncode != 0 or not res.stdout.strip():
-            return {"missing": True}
+            stderr = (res.stderr or "").lower()
+            if "no msft_printer" in stderr or "cannot find" in stderr:
+                return {"missing": True}
+            return None
         return json.loads(res.stdout.strip())
     except Exception:
         return None
