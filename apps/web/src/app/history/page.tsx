@@ -1,0 +1,337 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  LogOut,
+  Mail,
+  Plus,
+  XCircle,
+} from "lucide-react";
+import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
+import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
+import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
+import type { JobStatus, QueueStats } from "@/types/print";
+
+interface HistoryJobItem {
+  id: string;
+  fileName: string;
+  totalPrintPages: number;
+  copies: number;
+  colorMode: "bw" | "color";
+  sides: "single" | "double";
+  targetPrinter: "hp_m208dw" | "epson_l8050";
+  status: JobStatus;
+  rejectionReason: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  queueStats: QueueStats | null;
+  printerOnline: boolean;
+}
+
+export default function MyPrintsHistoryPage() {
+  const [loading, setLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [userEmail, setUserEmail] = useState("");
+  const [tab, setTab] = useState<
+    "all" | "in_progress" | "delivered" | "undelivered"
+  >("all");
+  const [inProgress, setInProgress] = useState<HistoryJobItem[]>([]);
+  const [delivered, setDelivered] = useState<HistoryJobItem[]>([]);
+  const [undelivered, setUndelivered] = useState<HistoryJobItem[]>([]);
+
+  // Login form state when unauthenticated
+  const [emailInput, setEmailInput] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otp, setOtp] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [busyAuth, setBusyAuth] = useState(false);
+  const otpInputRef = useRef<HTMLInputElement>(null);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const res = await fetch("/api/my-prints", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) {
+        setAuthenticated(false);
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      setAuthenticated(true);
+      setUserEmail(data.email || "");
+      setInProgress(data.inProgress || []);
+      setDelivered(data.delivered || []);
+      setUndelivered(data.undelivered || []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHistory();
+    const timer = setInterval(() => {
+      if (authenticated) void loadHistory();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [authenticated, loadHistory]);
+
+  async function handleSendOtp() {
+    setAuthError(null);
+    const cleaned = emailInput.trim().toLowerCase();
+    if (!cleaned.endsWith(`@${ALLOWED_EMAIL_DOMAIN}`)) {
+      setAuthError(`Enter your official @${ALLOWED_EMAIL_DOMAIN} email.`);
+      return;
+    }
+    setBusyAuth(true);
+    try {
+      const res = await fetch("/api/auth/send-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleaned }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to send OTP.");
+      setOtpSent(true);
+      setTimeout(() => otpInputRef.current?.focus(), 100);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "OTP error.");
+    } finally {
+      setBusyAuth(false);
+    }
+  }
+
+  async function handleVerifyOtp(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    setBusyAuth(true);
+    try {
+      const res = await fetch("/api/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: emailInput.trim().toLowerCase(),
+          otp: otp.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Invalid OTP.");
+      await loadHistory();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Verify error.");
+    } finally {
+      setBusyAuth(false);
+    }
+  }
+
+  async function handleLogout() {
+    await fetch("/api/auth/session", { method: "DELETE" });
+    setAuthenticated(false);
+    setInProgress([]);
+    setDelivered([]);
+    setUndelivered([]);
+  }
+
+  const visibleJobs =
+    tab === "in_progress"
+      ? inProgress
+      : tab === "delivered"
+        ? delivered
+        : tab === "undelivered"
+          ? undelivered
+          : [...inProgress, ...delivered, ...undelivered];
+
+  return (
+    <div className="min-h-[100dvh] flex flex-col max-w-md mx-auto bg-[#F5F5F5]">
+      <header className="sticky top-0 z-20 bg-[#0B1D33] text-white px-4 py-3 flex items-center justify-between gap-2">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          New Print
+        </Link>
+        <ApplyWizzLogo dark subtitle="MY PRINTS" />
+        {authenticated ? (
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            aria-label="Logout"
+            className="min-h-[34px] px-2 text-xs text-white/80 hover:text-white cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        ) : (
+          <span className="w-8" />
+        )}
+      </header>
+
+      <main className="flex-1 px-4 py-4 space-y-4">
+        {loading ? (
+          <Card className="py-10 text-center text-sm text-[#64748B]">
+            Loading your print history...
+          </Card>
+        ) : !authenticated ? (
+          <Card className="space-y-4">
+            <div>
+              <h1 className="text-base font-bold text-[#1E1E1E]">
+                Sign in to view My Prints
+              </h1>
+              <p className="text-xs text-[#64748B] mt-1">
+                See your live queue ETA, delivered prints, and failed jobs with
+                your @applywizz.ai email.
+              </p>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder={`name@${ALLOWED_EMAIL_DOMAIN}`}
+                className="min-w-0 flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] text-base"
+              />
+              <Button
+                type="button"
+                disabled={busyAuth || !emailInput.trim()}
+                onClick={() => void handleSendOtp()}
+              >
+                {busyAuth ? <Loader2 className="w-4 h-4 animate-spin" /> : "Send OTP"}
+              </Button>
+            </div>
+
+            {otpSent && (
+              <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-3">
+                <input
+                  ref={otpInputRef}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                  placeholder="Enter 6-digit OTP"
+                  className="w-full min-h-[44px] text-center font-mono text-lg font-bold tracking-[0.35em] rounded-xl border border-[#E2E8F0] bg-[#F5F5F5]"
+                />
+                <Button type="submit" fullWidth disabled={busyAuth || otp.length !== 6}>
+                  Unlock My Prints
+                </Button>
+              </form>
+            )}
+
+            {authError && (
+              <p className="text-xs font-semibold text-[#B91C1C] bg-[#FF5C5C]/15 px-3 py-2 rounded-xl">
+                {authError}
+              </p>
+            )}
+          </Card>
+        ) : (
+          <>
+            <div className="flex items-center justify-between text-xs text-[#64748B] px-1">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E1E1E]">
+                <Mail className="w-3.5 h-3.5 text-[#2C76FF]" />
+                {userEmail}
+              </span>
+              <span>30-day session active</span>
+            </div>
+
+            {/* Status Filter Pills */}
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {[
+                { key: "all", label: `All (${inProgress.length + delivered.length + undelivered.length})` },
+                { key: "in_progress", label: `In Progress (${inProgress.length})` },
+                { key: "delivered", label: `Delivered (${delivered.length})` },
+                { key: "undelivered", label: `Undelivered (${undelivered.length})` },
+              ].map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTab(t.key as typeof tab)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer border ${
+                    tab === t.key
+                      ? "bg-[#2C76FF] text-white border-[#2C76FF]"
+                      : "bg-white text-[#475569] border-[#E2E8F0]"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {visibleJobs.length === 0 ? (
+              <Card className="py-10 text-center space-y-3">
+                <p className="text-sm text-[#64748B]">No print jobs here yet.</p>
+                <Link
+                  href="/"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2C76FF] text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  Print a Document
+                </Link>
+              </Card>
+            ) : (
+              <div className="space-y-3">
+                {visibleJobs.map((job) => (
+                  <Card key={job.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold truncate text-[#1E1E1E]">
+                          {job.fileName}
+                        </div>
+                        <div className="text-xs text-[#64748B]">
+                          {PRINTER_LABELS[job.targetPrinter]} •{" "}
+                          {job.totalPrintPages} pages •{" "}
+                          {job.colorMode === "color" ? "Color" : "B&W"} (
+                          {job.sides})
+                        </div>
+                      </div>
+
+                      {job.status === "completed" ? (
+                        <StatusBadge tone="success">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Delivered
+                        </StatusBadge>
+                      ) : job.status === "pending_approval" ? (
+                        <StatusBadge tone="warning">
+                          <Clock className="w-3 h-3" />
+                          Approval
+                        </StatusBadge>
+                      ) : job.status === "queued" || job.status === "printing" ? (
+                        <StatusBadge tone="primary">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          {job.queueStats
+                            ? `#${job.queueStats.queuePosition} • ~${job.queueStats.etaSeconds}s`
+                            : "In Queue"}
+                        </StatusBadge>
+                      ) : (
+                        <StatusBadge tone="error">
+                          <XCircle className="w-3 h-3" />
+                          {job.status === "rejected" ? "Declined" : "Undelivered"}
+                        </StatusBadge>
+                      )}
+                    </div>
+
+                    {(job.rejectionReason || job.errorMessage) && (
+                      <div className="text-xs text-[#B91C1C] bg-[#FF5C5C]/10 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{job.rejectionReason || job.errorMessage}</span>
+                      </div>
+                    )}
+
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {new Date(job.completedAt || job.createdAt).toLocaleString()}
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

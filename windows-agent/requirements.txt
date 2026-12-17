@@ -1,0 +1,6 @@
+requests==2.32.3
+pypdf==5.1.0
+Pillow==11.1.0
+python-dotenv==1.0.1
+pysnmp==7.1.16
+pytest==8.3.4

@@ -1,0 +1,14 @@
+# Dependencies & env
+node_modules/
+.next/
+.env
+.env.local
+.env*.local
+.local-data/
+.vercel/
+windows-agent/.venv/
+windows-agent/__pycache__/
+windows-agent/.pytest_cache/
+windows-agent/temp/
+*.pyc
+.DS_Store

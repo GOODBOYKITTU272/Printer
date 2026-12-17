@@ -1,0 +1,630 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PDFDocument } from "pdf-lib";
+
+const WEB_DIR = path.resolve(import.meta.dirname, "..");
+const DATA_DIR = path.join(WEB_DIR, ".local-data");
+const PORT = 3099;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+const AGENT_KEY = "local-dev-agent-key-applywizz";
+const ADMIN_PASSWORD = "applywizz-admin-local";
+const CRON_SECRET = "local-dev-cron-secret";
+
+async function makePdf(pageCount) {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < pageCount; i++) {
+    doc.addPage([595, 842]);
+  }
+  return new Uint8Array(await doc.save());
+}
+
+async function waitForServerReady() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch(`${BASE_URL}/api/system/status`);
+      if (res.ok) return;
+    } catch {
+      // Wait for server boot
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error("Next.js server did not become ready in time");
+}
+
+function extractCookie(setCookieHeader, name) {
+  if (!setCookieHeader) return "";
+  const match = setCookieHeader.match(new RegExp(`${name}=([^;]+)`));
+  return match ? `${name}=${match[1]}` : "";
+}
+
+async function uploadDraft(pdfBytes, fileName, sourcePageCount) {
+  const prepRes = await fetch(`${BASE_URL}/api/uploads/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileName,
+      fileMime: "application/pdf",
+      fileSizeBytes: pdfBytes.byteLength,
+      sourcePageCount,
+    }),
+  });
+  assert.equal(prepRes.status, 200, "prepare upload should return 200");
+  const prep = await prepRes.json();
+
+  const putRes = await fetch(prep.signedUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/pdf" },
+    body: pdfBytes,
+  });
+  assert.equal(putRes.status, 200, "signed local PUT upload should succeed");
+  return prep;
+}
+
+async function authenticateEmployee(email) {
+  const otpRes = await fetch(`${BASE_URL}/api/auth/send-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  assert.equal(otpRes.status, 200, `send-otp should succeed for ${email}`);
+
+  const lastOtpRes = await fetch(`${BASE_URL}/api/dev/last-otp`);
+  assert.equal(lastOtpRes.status, 200);
+  const { otp } = await lastOtpRes.json();
+  assert.match(otp, /^\d{6}$/);
+
+  const wrongRes = await fetch(`${BASE_URL}/api/auth/verify-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, otp: "000000" }),
+  });
+  assert.equal(wrongRes.status, 400, "wrong OTP must be rejected");
+
+  const verifyRes = await fetch(`${BASE_URL}/api/auth/verify-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, otp }),
+  });
+  assert.equal(verifyRes.status, 200, "valid OTP must succeed");
+  const cookie = extractCookie(
+    verifyRes.headers.get("set-cookie"),
+    "aw_emp_session"
+  );
+  assert.ok(cookie, "30-day employee session cookie must be issued");
+  return cookie;
+}
+
+async function run() {
+  // Clean previous local test state
+  fs.rmSync(DATA_DIR, { recursive: true, force: true });
+
+  const server = spawn(
+    "npx",
+    ["next", "start", "-p", String(PORT), "-H", "127.0.0.1"],
+    {
+      cwd: WEB_DIR,
+      env: {
+        ...process.env,
+        LOCAL_MODE: "true",
+        NEXT_PUBLIC_APP_URL: BASE_URL,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+
+  let serverLogs = "";
+  server.stdout.on("data", (d) => (serverLogs += d.toString()));
+  server.stderr.on("data", (d) => (serverLogs += d.toString()));
+
+  try {
+    await waitForServerReady();
+    console.log("1. [PASS] Local Next.js server booted on", BASE_URL);
+
+    // Test 1: Agent Heartbeat
+    const hbRes = await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "APPLYWIZZ-PRINT-PC",
+        hp: { online: true, status: "normal", detail: "Ready", pageCount: 1200 },
+        epson: { online: true, status: "normal", detail: "Ready", pageCount: null },
+      }),
+    });
+    assert.equal(hbRes.status, 200);
+
+    const statusRes = await fetch(`${BASE_URL}/api/system/status`);
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.agentOnline, true);
+    assert.equal(statusJson.hp.online, true);
+    assert.equal(statusJson.epson.online, true);
+    assert.equal(statusJson.approvalPageThreshold, 10);
+    console.log("2. [PASS] Agent heartbeat + HP M208dw & Epson L8050 status live");
+
+    // Test 2: Domain & Inactive Sheet Enforcement
+    const badDomainRes = await fetch(`${BASE_URL}/api/auth/send-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "outsider@gmail.com" }),
+    });
+    assert.equal(badDomainRes.status, 403);
+
+    const inactiveRes = await fetch(`${BASE_URL}/api/auth/send-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "former@applywizz.ai" }),
+    });
+    assert.equal(inactiveRes.status, 403);
+    console.log("3. [PASS] Non-@applywizz.ai and Active=FALSE emails blocked");
+
+    // Test 3: Real 6-digit OTP Auth Flow
+    const empCookie = await authenticateEmployee("alex@applywizz.ai");
+    const sessRes = await fetch(`${BASE_URL}/api/auth/session`, {
+      headers: { Cookie: empCookie },
+    });
+    const sessData = await sessRes.json();
+    assert.equal(sessData.authenticated, true);
+    assert.equal(sessData.email, "alex@applywizz.ai");
+    console.log("4. [PASS] Real 6-digit OTP + 30-day session cookie verified");
+
+    // Test 4: E2E <= 10 pages HP B&W Double-Sided + File Deletion + PrintLogs
+    const pdf4 = await makePdf(4);
+    const draft1 = await uploadDraft(pdf4, "Offer_Letter.pdf", 4);
+    const idemKey1 = crypto.randomUUID();
+
+    const job1Res = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: empCookie,
+      },
+      body: JSON.stringify({
+        draftId: draft1.draftId,
+        idempotencyKey: idemKey1,
+        colorMode: "bw",
+        sides: "double",
+        copies: 2,
+        pageRange: "1-3",
+      }),
+    });
+    assert.equal(job1Res.status, 200);
+    const { job: job1 } = await job1Res.json();
+    assert.equal(job1.status, "queued");
+    assert.equal(job1.targetPrinter, "hp_m208dw");
+    assert.equal(job1.sides, "double");
+    assert.equal(job1.totalPrintPages, 6);
+    assert.equal(job1.requiresApproval, false);
+
+    // Double-tap idempotency check
+    const job1DupRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: empCookie,
+      },
+      body: JSON.stringify({
+        draftId: draft1.draftId,
+        idempotencyKey: idemKey1,
+        colorMode: "bw",
+        sides: "double",
+        copies: 2,
+        pageRange: "1-3",
+      }),
+    });
+    const { job: job1Dup } = await job1DupRes.json();
+    assert.equal(job1Dup.id, job1.id, "idempotency key must return same job");
+
+    // Agent claims and completes Job 1
+    const claim1Res = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const { job: claimed1 } = await claim1Res.json();
+    assert.equal(claimed1.id, job1.id);
+    assert.equal(claimed1.targetPrinter, "hp_m208dw");
+
+    const dl1Res = await fetch(claimed1.downloadUrl);
+    assert.equal(dl1Res.status, 200);
+    const dl1Bytes = new Uint8Array(await dl1Res.arrayBuffer());
+    assert.equal(dl1Bytes.byteLength, pdf4.byteLength);
+
+    const complete1Res = await fetch(
+      `${BASE_URL}/api/agent/jobs/${job1.id}/complete`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${AGENT_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          status: "completed",
+          windowsJobId: "42",
+          confirmedPages: 6,
+        }),
+      }
+    );
+    assert.equal(complete1Res.status, 200);
+
+    // Verify file deleted on disk and PrintLogs CSV updated
+    const storedFile1 = path.join(DATA_DIR, "uploads", draft1.storagePath);
+    assert.equal(fs.existsSync(storedFile1), false, "file must be deleted post-print");
+    const logsCsv = fs.readFileSync(path.join(DATA_DIR, "print_logs.csv"), "utf8");
+    assert.ok(logsCsv.includes(job1.id), "PrintLogs CSV must record completed job");
+    console.log("5. [PASS] E2E HP B&W Double-sided <=10p + idempotency + file deletion + PrintLogs");
+
+    // Test 5: Color on Epson L8050 forces single-sided even if client requests double
+    const draft2 = await uploadDraft(pdf4, "Color_Brochure.pdf", 4);
+    const job2Res = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: draft2.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "color",
+        sides: "double",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    const { job: job2 } = await job2Res.json();
+    assert.equal(job2.targetPrinter, "epson_l8050");
+    assert.equal(job2.sides, "single", "Epson L8050 must force single-sided");
+
+    const claim2Res = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const { job: claimed2 } = await claim2Res.json();
+    assert.equal(claimed2.sides, "single");
+    await fetch(`${BASE_URL}/api/agent/jobs/${job2.id}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "completed", confirmedPages: 4 }),
+    });
+    console.log("6. [PASS] Color job routed to Epson L8050 with forced single-sided");
+
+    // Test 6: > 10 Pages Admin Approval Gate (Approve Flow)
+    const pdf12 = await makePdf(12);
+    const draft3 = await uploadDraft(pdf12, "Employee_Handbook.pdf", 12);
+    const job3Res = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: draft3.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    const { job: job3 } = await job3Res.json();
+    assert.equal(job3.status, "pending_approval");
+    assert.equal(job3.requiresApproval, true);
+    assert.equal(job3.totalPrintPages, 12);
+
+    // Agent cannot claim pending_approval job
+    const emptyClaimRes = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const emptyClaim = await emptyClaimRes.json();
+    assert.equal(emptyClaim.job, null, "Agent must NOT claim unapproved >10p job");
+
+    // Admin login & approve
+    const adminLoginRes = await fetch(`${BASE_URL}/api/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: ADMIN_PASSWORD }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminCookie = extractCookie(
+      adminLoginRes.headers.get("set-cookie"),
+      "aw_admin_session"
+    );
+
+    const dashRes = await fetch(`${BASE_URL}/api/admin/dashboard`, {
+      headers: { Cookie: adminCookie },
+    });
+    const dash = await dashRes.json();
+    assert.ok(dash.pendingApprovals.some((j) => j.id === job3.id));
+
+    const approveRes = await fetch(
+      `${BASE_URL}/api/admin/jobs/${job3.id}/approve`,
+      { method: "POST", headers: { Cookie: adminCookie } }
+    );
+    assert.equal(approveRes.status, 200);
+
+    const claim3Res = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const { job: claimed3 } = await claim3Res.json();
+    assert.equal(claimed3.id, job3.id, "Agent claims job right after Admin approves");
+    await fetch(`${BASE_URL}/api/agent/jobs/${job3.id}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "completed", confirmedPages: 12 }),
+    });
+    console.log("7. [PASS] > 10 pages held in pending_approval until Admin approved, then printed");
+
+    // Test 7: > 10 Pages Admin Reject Flow (6 pages x 2 copies = 12)
+    const pdf6 = await makePdf(6);
+    const draft4 = await uploadDraft(pdf6, "Deck_6p.pdf", 6);
+    const job4Res = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: draft4.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "single",
+        copies: 2,
+        pageRange: "all",
+      }),
+    });
+    const { job: job4 } = await job4Res.json();
+    assert.equal(job4.status, "pending_approval");
+
+    const rejectRes = await fetch(
+      `${BASE_URL}/api/admin/jobs/${job4.id}/reject`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminCookie,
+        },
+        body: JSON.stringify({ reason: "Please print B&W double-sided" }),
+      }
+    );
+    assert.equal(rejectRes.status, 200);
+    assert.equal(
+      fs.existsSync(path.join(DATA_DIR, "uploads", draft4.storagePath)),
+      false,
+      "rejected job file must be deleted immediately"
+    );
+
+    const job4Check = await fetch(`${BASE_URL}/api/jobs/${job4.id}`, {
+      headers: { Cookie: empCookie },
+    });
+    const { job: job4Final } = await job4Check.json();
+    assert.equal(job4Final.status, "rejected");
+    console.log("8. [PASS] Admin reject immediately deletes file & updates employee screen");
+
+    // Test 8: Corrupt PDF Rejection
+    const corruptBytes = new TextEncoder().encode("not a valid pdf");
+    const badDraft = await uploadDraft(corruptBytes, "locked.pdf", 1);
+    const badJobRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: badDraft.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "single",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    assert.equal(badJobRes.status, 400);
+    assert.equal(
+      fs.existsSync(path.join(DATA_DIR, "uploads", badDraft.storagePath)),
+      false
+    );
+    console.log("9. [PASS] Corrupt/locked PDF rejected server-side & purged");
+
+    // Test 9: Live Employee Revocation (Priya active -> verify -> set FALSE -> blocked)
+    const priyaCookie = await authenticateEmployee("priya@applywizz.ai");
+    const csvPath = path.join(DATA_DIR, "employees.csv");
+    const updatedCsv = fs
+      .readFileSync(csvPath, "utf8")
+      .replace("priya@applywizz.ai,Priya Nair,AW-102,TRUE", "priya@applywizz.ai,Priya Nair,AW-102,FALSE");
+    fs.writeFileSync(csvPath, updatedCsv, "utf8");
+
+    const priyaSessRes = await fetch(`${BASE_URL}/api/auth/session`, {
+      headers: { Cookie: priyaCookie },
+    });
+    const priyaSess = await priyaSessRes.json();
+    assert.equal(priyaSess.authenticated, false, "revoked employee cookie must be invalidated live");
+    console.log("10. [PASS] Live employee revocation blocks 30-day cookie immediately");
+
+    // Test 10: Cron Cleanup of Expired Drafts + SQLite Check
+    const expDraft = await uploadDraft(pdf4, "abandoned.pdf", 4);
+    const sqlite = new DatabaseSync(path.join(DATA_DIR, "applywizz_print.sqlite"));
+    sqlite
+      .prepare(`update print_jobs set expires_at = '2020-01-01T00:00:00.000Z' where id = ?`)
+      .run(expDraft.draftId);
+    sqlite.close();
+
+    const cronRes = await fetch(`${BASE_URL}/api/cron/cleanup`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CRON_SECRET}` },
+    });
+    const cronData = await cronRes.json();
+    assert.equal(cronData.ok, true);
+    assert.ok(cronData.purgedCount >= 1);
+    assert.equal(
+      fs.existsSync(path.join(DATA_DIR, "uploads", expDraft.storagePath)),
+      false
+    );
+    console.log("11. [PASS] Cron cleanup purges expired drafts & files");
+
+    // Test 12: Printer OFF Queue-Anyway + Offline-Safe Claiming
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "APPLYWIZZ-PRINT-PC",
+        hp: { online: false, status: "offline", detail: "Switched OFF", pageCount: 1200 },
+        epson: { online: true, status: "normal", detail: "Ready", pageCount: null },
+      }),
+    });
+
+    const offDraft1 = await uploadDraft(pdf4, "Offline_Blocked.pdf", 4);
+    const blockedOffRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: offDraft1.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "single",
+        copies: 1,
+        pageRange: "all",
+        queueIfOffline: false,
+      }),
+    });
+    assert.equal(blockedOffRes.status, 503, "HP off without queueIfOffline must return 503");
+
+    const queuedOffRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: offDraft1.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "single",
+        copies: 1,
+        pageRange: "all",
+        queueIfOffline: true,
+      }),
+    });
+    assert.equal(queuedOffRes.status, 200);
+    const { job: offJob } = await queuedOffRes.json();
+    assert.equal(offJob.status, "queued");
+    assert.equal(offJob.printerOnline, false);
+
+    // Agent must NOT claim HP job while HP is off
+    const offClaimRes = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const offClaim = await offClaimRes.json();
+    assert.equal(offClaim.job, null, "Must not claim HP job while HP is offline");
+
+    // Turn HP back ON -> Agent immediately claims and completes it
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "APPLYWIZZ-PRINT-PC",
+        hp: { online: true, status: "normal", detail: "Ready", pageCount: 1200 },
+        epson: { online: true, status: "normal", detail: "Ready", pageCount: null },
+      }),
+    });
+    const wakeClaimRes = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const { job: wakeClaim } = await wakeClaimRes.json();
+    assert.equal(wakeClaim.id, offJob.id);
+    await fetch(`${BASE_URL}/api/agent/jobs/${offJob.id}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "completed", confirmedPages: 4 }),
+    });
+    console.log("12. [PASS] Printer OFF Queue-Anyway waits safely until printer powers ON");
+
+    // Test 13: Multi-Job Queue Position & ETA Calculation
+    const qDraft1 = await uploadDraft(pdf4, "Queue_1.pdf", 4);
+    const qDraft2 = await uploadDraft(pdf6, "Queue_2.pdf", 6);
+    const qDraft3 = await uploadDraft(pdf4, "Queue_3.pdf", 4);
+    const submitQ = async (d, pages) => {
+      const r = await fetch(`${BASE_URL}/api/jobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: empCookie },
+        body: JSON.stringify({
+          draftId: d.draftId,
+          idempotencyKey: crypto.randomUUID(),
+          colorMode: "bw",
+          sides: "single",
+          copies: 1,
+          pageRange: `1-${pages}`,
+        }),
+      });
+      return (await r.json()).job;
+    };
+    const qJob1 = await submitQ(qDraft1, 4);
+    const qJob2 = await submitQ(qDraft2, 6);
+    const qJob3 = await submitQ(qDraft3, 3);
+
+    const q3StatusRes = await fetch(`${BASE_URL}/api/jobs/${qJob3.id}`, {
+      headers: { Cookie: empCookie },
+    });
+    const { job: q3Status } = await q3StatusRes.json();
+    assert.equal(q3Status.queueStats.queuePosition, 3);
+    assert.equal(q3Status.queueStats.jobsAhead, 2);
+    assert.equal(q3Status.queueStats.pagesAhead, 10);
+    assert.ok(q3Status.queueStats.etaSeconds >= 25);
+
+    for (const qj of [qJob1, qJob2, qJob3]) {
+      const c = await fetch(`${BASE_URL}/api/agent/claim`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${AGENT_KEY}` },
+      });
+      const cj = (await c.json()).job;
+      assert.equal(cj.id, qj.id);
+      await fetch(`${BASE_URL}/api/agent/jobs/${qj.id}/complete`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${AGENT_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ status: "completed", confirmedPages: qj.totalPrintPages }),
+      });
+    }
+    console.log("13. [PASS] Multi-job queue position (#3, 10 pages ahead) & ETA calculated accurately");
+
+    // Test 14: Email Outbox (Print Ready & Print Issue emails)
+    const outboxRes = await fetch(`${BASE_URL}/api/dev/outbox`);
+    const outbox = await outboxRes.json();
+    assert.ok(outbox.emails.some((e) => e.kind === "print_ready" && e.to === "alex@applywizz.ai"));
+    assert.ok(outbox.emails.some((e) => e.kind === "print_issue" && e.to === "alex@applywizz.ai"));
+    console.log("14. [PASS] Print Ready & Print Issue email notifications triggered");
+
+    // Test 15: /api/my-prints Persistent History (Delivered vs Undelivered)
+    const histRes = await fetch(`${BASE_URL}/api/my-prints`, {
+      headers: { Cookie: empCookie },
+    });
+    assert.equal(histRes.status, 200);
+    const hist = await histRes.json();
+    assert.equal(hist.authenticated, true);
+    assert.ok(hist.delivered.length >= 6);
+    assert.ok(hist.undelivered.some((j) => j.id === job4.id && j.status === "rejected"));
+    console.log("15. [PASS] /api/my-prints returns Delivered & Undelivered history");
+
+    console.log("\nALL 15 REAL END-TO-END TESTS PASSED!");
+  } catch (err) {
+    console.error("\nE2E TEST FAILED:", err);
+    console.error("Server logs:\n", serverLogs);
+    process.exitCode = 1;
+  } finally {
+    server.kill("SIGTERM");
+  }
+}
+
+await run();
