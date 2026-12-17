@@ -183,6 +183,107 @@ async function deliverEmail(params: {
   }
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderDetailTable(rows: Array<[string, string]>): string {
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;border-collapse:separate;overflow:hidden;background:#f8fafc;margin:16px 0 20px;">
+      ${rows
+        .map(
+          ([label, value], idx) => `
+            <tr>
+              <td style="padding:10px 14px;font-size:12px;font-weight:600;color:#64748b;border-bottom:${idx === rows.length - 1 ? "none" : "1px solid #e2e8f0"};width:38%;vertical-align:top;">
+                ${escapeHtml(label)}
+              </td>
+              <td style="padding:10px 14px;font-size:13px;font-weight:600;color:#0f172a;border-bottom:${idx === rows.length - 1 ? "none" : "1px solid #e2e8f0"};text-align:right;word-break:break-word;">
+                ${escapeHtml(value)}
+              </td>
+            </tr>
+          `
+        )
+        .join("")}
+    </table>
+  `;
+}
+
+function renderEmailLayout(params: {
+  badgeLabel: string;
+  badgeBg: string;
+  badgeColor: string;
+  headline: string;
+  introHtml: string;
+  detailsHtml?: string;
+  ctaLabel?: string;
+  ctaHref?: string;
+  footerNote: string;
+}): string {
+  return `
+    <!doctype html>
+    <html>
+      <head>
+        <meta name="color-scheme" content="light only" />
+        <meta name="supported-color-schemes" content="light only" />
+      </head>
+      <body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:'Segoe UI',Arial,Helvetica,sans-serif;-webkit-font-smoothing:antialiased;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="background:#0B1D33;padding:18px 24px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <span style="display:inline-block;background:#1e3a5f;color:#ffffff;font-weight:800;font-size:13px;padding:5px 8px;border-radius:8px;letter-spacing:-0.3px;margin-right:8px;">
+                      A<span style="color:#29FE29;">w</span>
+                    </span>
+                    <span style="color:#ffffff;font-weight:700;font-size:15px;letter-spacing:0.3px;">
+                      APPLY WIZZ <span style="color:#29FE29;">PRINT</span>
+                    </span>
+                  </td>
+                  <td style="text-align:right;vertical-align:middle;">
+                    <span style="display:inline-block;background:${params.badgeBg};color:${params.badgeColor};font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.4px;">
+                      ${escapeHtml(params.badgeLabel)}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:26px 24px 24px;color:#0f172a;">
+              <h1 style="margin:0 0 10px;font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">
+                ${escapeHtml(params.headline)}
+              </h1>
+              <div style="margin:0;font-size:14px;line-height:1.6;color:#475569;">
+                ${params.introHtml}
+              </div>
+              ${params.detailsHtml || ""}
+              ${
+                params.ctaLabel && params.ctaHref
+                  ? `<div style="margin-top:6px;">
+                      <a href="${escapeHtml(params.ctaHref)}" style="display:inline-block;background:#2C76FF;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;font-size:13px;">
+                        ${escapeHtml(params.ctaLabel)}
+                      </a>
+                    </div>`
+                  : ""
+              }
+              <hr style="border:none;border-top:1px solid #e2e8f0;margin:22px 0 14px;" />
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
+                ${escapeHtml(params.footerNote)}
+              </p>
+            </td>
+          </tr>
+        </table>
+      </body>
+    </html>
+  `;
+}
+
 export async function sendOtpEmail(email: string, otp: string): Promise<void> {
   const subject = `${otp} is your Apply Wizz Print verification code`;
   if (isLocalMode()) {
@@ -208,22 +309,21 @@ export async function sendOtpEmail(email: string, otp: string): Promise<void> {
   await deliverEmail({
     to: email,
     subject,
-    html: `
-      <div style="font-family:'Noto Sans',Arial,sans-serif;max-width:460px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#ffffff;">
-        <div style="background:#0B1D33;color:#ffffff;padding:12px 16px;border-radius:12px;margin-bottom:16px;font-weight:700;font-size:15px;">
-          APPLY WIZZ <span style="color:#29FE29;">PRINT</span>
+    html: renderEmailLayout({
+      badgeLabel: "VERIFICATION",
+      badgeBg: "#1e3a5f",
+      badgeColor: "#93c5fd",
+      headline: "Your 6-digit print code",
+      introHtml:
+        "Enter this one-time code to verify your <strong>@applywizz.ai</strong> email. Once verified, this device stays remembered for 30 days.",
+      detailsHtml: `
+        <div style="margin:18px 0;background:#EFFBFF;border:1px solid #bae6fd;color:#1d4ed8;font-size:30px;font-weight:800;letter-spacing:10px;text-align:center;padding:16px 12px;border-radius:12px;font-family:'Consolas','Courier New',monospace;">
+          ${escapeHtml(otp)}
         </div>
-        <p style="margin:0 0 16px;color:#1E1E1E;font-size:14px;">
-          Use this one-time code to verify your <strong>@applywizz.ai</strong> email. Once verified, this phone stays remembered for 30 days.
-        </p>
-        <div style="background:#EFFBFF;color:#2C76FF;font-size:28px;font-weight:700;letter-spacing:8px;text-align:center;padding:14px;border-radius:12px;font-family:monospace;">
-          ${otp}
-        </div>
-        <p style="margin:16px 0 0;color:#64748b;font-size:12px;">
-          Expires in 5 minutes. Ignore this email if you didn't request a print.
-        </p>
-      </div>
-    `,
+      `,
+      footerNote:
+        "Expires in 5 minutes. If you didn't request a print at ApplyWizz, you can safely ignore this email.",
+    }),
   });
 }
 
@@ -249,33 +349,34 @@ export async function sendPrintReadyEmail(
 
   if (!hasEmailTransport()) return;
 
+  const modeLabel = job.color_mode === "color" ? "Color" : "Black & White";
+  const sidesLabel = job.sides === "double" ? "Double-sided" : "Single-sided";
+
   try {
     await deliverEmail({
       to: job.employee_email,
       subject,
-      html: `
-        <div style="font-family:'Noto Sans',Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#ffffff;">
-          <div style="background:#0B1D33;color:#ffffff;padding:12px 16px;border-radius:12px;margin-bottom:16px;font-weight:700;font-size:15px;">
-            APPLY WIZZ <span style="color:#29FE29;">PRINT</span>
-          </div>
-          <div style="background:#29FE29;color:#1E1E1E;display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-bottom:10px;">
-            PRINT READY ✓
-          </div>
-          <h2 style="margin:0 0 8px;color:#1E1E1E;font-size:18px;">${greeting.headline}</h2>
-          <p style="margin:0 0 14px;color:#475569;font-size:14px;">
-            ${greeting.message}
-          </p>
-          <ul style="color:#1E1E1E;font-size:13px;line-height:1.7;padding-left:18px;margin:0 0 16px;">
-            <li><strong>File:</strong> ${job.file_name}</li>
-            <li><strong>Total Pages Printed:</strong> ${job.total_print_pages} (${job.copies} ${job.copies === 1 ? "copy" : "copies"}, ${job.sides})</li>
-            <li><strong>Printer:</strong> ${printerName} (${job.color_mode === "color" ? "Color" : "Black & White"})</li>
-          </ul>
-          ${appUrl ? `<a href="${appUrl}/history" style="display:inline-block;background:#2C76FF;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:13px;">View My Prints</a>` : ""}
-          <p style="margin:14px 0 0;color:#64748b;font-size:12px;">
-            Your uploaded file was permanently deleted automatically after printing.
-          </p>
-        </div>
-      `,
+      html: renderEmailLayout({
+        badgeLabel: "PRINT READY ✓",
+        badgeBg: "#29FE29",
+        badgeColor: "#0B1D33",
+        headline: greeting.headline,
+        introHtml: `${escapeHtml(greeting.message)}`,
+        detailsHtml: renderDetailTable([
+          ["Document", job.file_name],
+          ["Printer", printerName],
+          ["Settings", `${modeLabel} • ${sidesLabel}`],
+          [
+            "Pages Printed",
+            `${job.total_print_pages} (${job.copies} ${job.copies === 1 ? "copy" : "copies"})`,
+          ],
+          ["File Privacy", "Deleted automatically ✓"],
+        ]),
+        ctaLabel: appUrl ? "View My Prints →" : undefined,
+        ctaHref: appUrl ? `${appUrl}/history` : undefined,
+        footerNote:
+          "For your privacy, your uploaded document was permanently deleted from the server immediately after printing.",
+      }),
     });
   } catch (err) {
     console.error("Failed to send print ready email:", err);
@@ -306,21 +407,31 @@ export async function sendPrintIssueEmail(
     await deliverEmail({
       to: job.employee_email,
       subject,
-      html: `
-        <div style="font-family:'Noto Sans',Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#ffffff;">
-          <div style="background:#0B1D33;color:#ffffff;padding:12px 16px;border-radius:12px;margin-bottom:16px;font-weight:700;font-size:15px;">
-            APPLY WIZZ <span style="color:#FF5C5C;">PRINT</span>
-          </div>
-          <h2 style="margin:0 0 8px;color:#1E1E1E;font-size:18px;">
-            ${isRejected ? "Request declined by Admin" : "Your print job did not complete"}
-          </h2>
-          <p style="margin:0 0 12px;color:#475569;font-size:14px;">
-            <strong>File:</strong> ${job.file_name}<br/>
-            <strong>Reason:</strong> ${job.rejection_reason || job.error_message || "Printer offline or out of paper."}
-          </p>
-          ${appUrl ? `<a href="${appUrl}/history" style="display:inline-block;background:#2C76FF;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:13px;">Check My Prints</a>` : ""}
-        </div>
-      `,
+      html: renderEmailLayout({
+        badgeLabel: isRejected ? "DECLINED" : "NEEDS ATTENTION",
+        badgeBg: "#fee2e2",
+        badgeColor: "#b91c1c",
+        headline: isRejected
+          ? "Print request declined by Admin"
+          : "Your print job did not complete",
+        introHtml: isRejected
+          ? "An office admin declined this print request. You can review the reason below or submit a smaller batch."
+          : "The office printer could not finish your job. Check the reason below and retry once ready.",
+        detailsHtml: renderDetailTable([
+          ["Document", job.file_name],
+          ["Printer", PRINTER_LABELS[job.target_printer]],
+          [
+            "Reason",
+            job.rejection_reason ||
+              job.error_message ||
+              "Printer offline or out of paper.",
+          ],
+        ]),
+        ctaLabel: appUrl ? "Check My Prints →" : undefined,
+        ctaHref: appUrl ? `${appUrl}/history` : undefined,
+        footerNote:
+          "For your privacy, your uploaded file has been removed from the queue.",
+      }),
     });
   } catch (err) {
     console.error("Failed to send print issue email:", err);
@@ -347,23 +458,29 @@ export async function sendAdminApprovalAlert(
     await deliverEmail({
       to: adminEmail,
       subject: `Approval Needed (${job.total_print_pages} pages): ${job.employee_email}`,
-      html: `
-        <div style="font-family:'Noto Sans',Arial,sans-serif;max-width:500px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;">
-          <h2 style="margin:0 0 8px;color:#1E1E1E;font-size:18px;">Print Approval Needed (&gt; 10 pages)</h2>
-          <p style="color:#475569;font-size:14px;margin:0 0 16px;">
-            <strong>${job.employee_name || job.employee_email}</strong> (${job.employee_email}) requested a large print job.
-          </p>
-          <ul style="color:#1E1E1E;font-size:14px;line-height:1.6;padding-left:18px;">
-            <li><strong>File:</strong> ${job.file_name}</li>
-            <li><strong>Total Output Pages:</strong> ${job.total_print_pages} (${job.selected_page_count} pages × ${job.copies} copies)</li>
-            <li><strong>Printer:</strong> ${PRINTER_LABELS[job.target_printer]}</li>
-            <li><strong>Mode:</strong> ${job.color_mode === "color" ? "Color" : "Black & White"} (${job.sides})</li>
-          </ul>
-          <a href="${appUrl}/admin" style="display:inline-block;margin-top:16px;background:#2C76FF;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:600;font-size:14px;">
-            Review in Admin Dashboard
-          </a>
-        </div>
-      `,
+      html: renderEmailLayout({
+        badgeLabel: "APPROVAL NEEDED",
+        badgeBg: "#FFDE59",
+        badgeColor: "#0B1D33",
+        headline: `Large print request (${job.total_print_pages} pages)`,
+        introHtml: `<strong>${escapeHtml(job.employee_name || job.employee_email)}</strong> (${escapeHtml(job.employee_email)}) requested a print job over the 10-page limit.`,
+        detailsHtml: renderDetailTable([
+          ["Document", job.file_name],
+          [
+            "Total Output",
+            `${job.total_print_pages} pages (${job.selected_page_count} × ${job.copies})`,
+          ],
+          ["Printer", PRINTER_LABELS[job.target_printer]],
+          [
+            "Mode",
+            `${job.color_mode === "color" ? "Color" : "Black & White"} • ${job.sides}`,
+          ],
+        ]),
+        ctaLabel: "Review in Admin Dashboard →",
+        ctaHref: `${appUrl}/admin`,
+        footerNote:
+          "Apply Wizz Print • Large-job approval guardrail (> 10 pages).",
+      }),
     });
   } catch (err) {
     console.error("Failed to send admin approval email:", err);
