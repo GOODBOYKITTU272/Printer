@@ -6,9 +6,12 @@ node_modules/
 .env*.local
 .local-data/
 .vercel/
+supabase/.temp/
 windows-agent/.venv/
 windows-agent/__pycache__/
 windows-agent/.pytest_cache/
 windows-agent/temp/
 *.pyc
 .DS_Store
+.vercel
+.env*
