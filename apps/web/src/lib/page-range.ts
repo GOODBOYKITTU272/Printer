@@ -37,6 +37,41 @@ export function parsePageRange(
     };
   }
 
+  if (trimmed === "odd") {
+    const oddPages = Array.from(
+      { length: totalPages },
+      (_, i) => i + 1
+    ).filter((p) => p % 2 === 1);
+    return {
+      ok: true,
+      normalized: "odd",
+      pages: oddPages,
+      count: oddPages.length,
+    };
+  }
+
+  if (trimmed === "even") {
+    const evenPages = Array.from(
+      { length: totalPages },
+      (_, i) => i + 1
+    ).filter((p) => p % 2 === 0);
+    if (evenPages.length === 0) {
+      return {
+        ok: false,
+        normalized: "",
+        pages: [],
+        count: 0,
+        error: `This ${totalPages}-page document has no even pages.`,
+      };
+    }
+    return {
+      ok: true,
+      normalized: "even",
+      pages: evenPages,
+      count: evenPages.length,
+    };
+  }
+
   const tokens = trimmed
     .split(",")
     .map((part) => part.trim())
@@ -137,6 +172,7 @@ export interface RoutingResolutionInput {
   hpOnline: boolean;
   epsonOnline: boolean;
   bwFallbackToEpson: boolean;
+  bypassApproval?: boolean;
 }
 
 export interface RoutingResolution {
@@ -157,7 +193,9 @@ export function resolvePrintRouting(
   input: RoutingResolutionInput
 ): RoutingResolution {
   const totalPrintPages = input.selectedPageCount * input.copies;
-  const requiresApproval = totalPrintPages > input.approvalThreshold;
+  const requiresApproval = input.bypassApproval
+    ? false
+    : totalPrintPages > input.approvalThreshold;
 
   if (input.colorMode === "color") {
     return {

@@ -10,8 +10,9 @@ import { Button, Card } from "@/components/ui/Primitives";
 
 export default function AdminPosterPage() {
   const router = useRouter();
-  const [targetUrl, setTargetUrl] = useState("");
+  const [targetUrl, setTargetUrl] = useState("https://snap.applywizz.ai");
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const [qrError, setQrError] = useState<string | null>(null);
   const [authorized, setAuthorized] = useState(false);
 
   useEffect(() => {
@@ -26,12 +27,16 @@ export default function AdminPosterPage() {
 
       const url = process.env.NEXT_PUBLIC_APP_URL || window.location.origin;
       setTargetUrl(url);
-      const qr = await QRCode.toDataURL(url, {
-        width: 520,
-        margin: 2,
-        color: { dark: "#0B1D33", light: "#FFFFFF" },
-      });
-      setQrDataUrl(qr);
+      try {
+        const qr = await QRCode.toDataURL(url, {
+          width: 600,
+          margin: 2,
+          color: { dark: "#0B1D33", light: "#FFFFFF" },
+        });
+        setQrDataUrl(qr);
+      } catch {
+        setQrError("Could not generate QR code. Refresh to retry.");
+      }
     }
     void init();
   }, [router]);
@@ -54,37 +59,48 @@ export default function AdminPosterPage() {
           <ArrowLeft className="w-4 h-4" />
           Back to Admin
         </Link>
-        <Button onClick={() => window.print()}>
+        <Button disabled={!qrDataUrl} onClick={() => window.print()}>
           <Printer className="w-4 h-4" />
-          Print A4 Poster
+          {qrDataUrl ? "Print A4 Poster" : "Generating QR..."}
         </Button>
       </div>
 
-      <Card className="max-w-xl mx-auto overflow-hidden p-0 border-2 border-[#0B1D33]">
-        {/* Branded Navy Hero */}
-        <div className="bg-[#0B1D33] text-white p-8 text-center space-y-3">
+      <Card className="poster-print-card max-w-xl mx-auto overflow-hidden p-0 border-2 border-[#0B1D33] bg-white">
+        <div className="bg-[#0B1D33] text-white p-7 text-center space-y-2.5">
           <div className="flex justify-center">
-            <ApplyWizzLogo dark subtitle="PRINT" />
+            <ApplyWizzLogo dark subtitle="SNAP" />
           </div>
-          <h1 className="text-4xl font-bold tracking-tight">Scan to Print</h1>
-          <p className="text-sm text-white/80">
+          <h1 className="text-4xl font-bold tracking-tight">
+            Scan. Print. Collect.
+          </h1>
+          <p className="text-sm text-white/85">
             Print from any phone or network — no Wi-Fi switch or drivers needed
           </p>
         </div>
 
-        <div className="p-8 text-center space-y-6 bg-white">
-          {qrDataUrl && (
+        <div className="p-7 text-center space-y-5 bg-white">
+          {qrError ? (
+            <p className="text-sm font-semibold text-[#B91C1C]">{qrError}</p>
+          ) : qrDataUrl ? (
             <div className="inline-block p-4 rounded-3xl border-2 border-[#2C76FF] bg-[#EFFBFF]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={qrDataUrl}
-                alt="Apply Wizz QR Print Code"
-                className="w-64 h-64 mx-auto rounded-xl"
+                alt="ApplyWizz Snap QR Code"
+                className="poster-qr-img w-64 h-64 mx-auto rounded-xl"
               />
+            </div>
+          ) : (
+            <div className="w-64 h-64 mx-auto rounded-3xl bg-[#F5F5F5] flex items-center justify-center text-xs text-[#64748B]">
+              Preparing QR...
             </div>
           )}
 
-          <div className="text-left bg-[#F5F5F5] border border-[#E2E8F0] rounded-2xl p-5 space-y-2.5 text-sm">
+          <p className="text-sm font-mono font-bold text-[#0B1D33]">
+            {targetUrl.replace(/^https?:\/\//, "")}
+          </p>
+
+          <div className="text-left bg-[#F5F5F5] border border-[#E2E8F0] rounded-2xl p-5 space-y-2 text-sm">
             <div className="font-bold text-[#1E1E1E]">
               How to print in 20 seconds:
             </div>
@@ -97,17 +113,14 @@ export default function AdminPosterPage() {
               </li>
               <li>
                 Verify your <strong>@applywizz.ai</strong> email once
-                *(remembered 30 days)*.
+                (remembered 30 days).
               </li>
               <li>
                 Track live queue ETA &amp; collect when emailed{" "}
-                <strong>&ldquo;Print Ready!&rdquo;</strong> *(Over 10 pages
-                requires Admin approval.)*
+                <strong>&ldquo;Print Ready!&rdquo;</strong>
               </li>
             </ol>
           </div>
-
-          <p className="text-xs font-mono text-[#64748B]">{targetUrl}</p>
         </div>
       </Card>
     </div>

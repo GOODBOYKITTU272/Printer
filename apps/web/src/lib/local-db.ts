@@ -75,11 +75,25 @@ export function getLocalSqlite(): DatabaseSync {
       color_mode text not null,
       sides text not null,
       orientation text not null default 'portrait',
+      pages_per_sheet integer not null default 1,
+      margins text not null default 'default',
+      scale_mode text not null default 'fit',
+      scale_percent integer not null default 100,
+      duplex_edge text not null default 'long',
+      collate_copies integer not null default 1,
+      reverse_order integer not null default 0,
+      detected_paper_size text,
       target_printer text not null,
       requires_approval integer not null default 0,
       approved_by text,
       approved_at text,
       rejection_reason text,
+      request_reason text,
+      decision_by text,
+      decision_at text,
+      decision_type text,
+      sheet_count integer,
+      estimated_cost_paise integer,
       status text not null,
       windows_job_id text,
       confirmed_pages integer,
@@ -118,7 +132,58 @@ export function getLocalSqlite(): DatabaseSync {
       name text not null default '',
       employee_id text not null default '',
       active integer not null default 1,
+      role text not null default 'user',
+      designation text not null default 'Employee',
+      department text not null default 'General',
+      shift text,
+      reports_to text,
       created_at text not null,
+      updated_at text not null
+    );
+
+    create table if not exists shift_checklists (
+      id text primary key,
+      operator_email text not null,
+      shift_date text not null,
+      shift text not null,
+      hp_checked integer not null default 0,
+      epson_checked integer not null default 0,
+      paper_checked integer not null default 0,
+      consumables_checked integer not null default 0,
+      notes text not null default '',
+      submitted_at text not null,
+      unique (operator_email, shift_date, shift)
+    );
+
+    create table if not exists printer_issues (
+      id text primary key,
+      reported_by text not null,
+      printer_id text not null,
+      issue_type text not null,
+      description text not null,
+      status text not null default 'open',
+      created_at text not null,
+      resolved_by text,
+      resolved_at text
+    );
+
+    create table if not exists admin_audit_logs (
+      id text primary key,
+      actor_email text not null,
+      actor_role text not null,
+      action text not null,
+      target_type text not null,
+      target_id text,
+      details text not null default '{}',
+      created_at text not null
+    );
+
+    create table if not exists print_settings (
+      id integer primary key check (id = 1),
+      bw_cost_paise integer not null default 75,
+      color_cost_paise integer not null default 350,
+      paper_sheet_paise integer not null default 40,
+      updated_by text,
       updated_at text not null
     );
 
@@ -146,6 +211,48 @@ export function getLocalSqlite(): DatabaseSync {
       `alter table print_jobs add column orientation text not null default 'portrait'`
     );
   }
+  const extraJobCols: Array<[string, string]> = [
+    ["request_reason", "text"],
+    ["decision_by", "text"],
+    ["decision_at", "text"],
+    ["decision_type", "text"],
+    ["sheet_count", "integer"],
+    ["estimated_cost_paise", "integer"],
+    ["pages_per_sheet", "integer not null default 1"],
+    ["margins", "text not null default 'default'"],
+    ["scale_mode", "text not null default 'fit'"],
+    ["scale_percent", "integer not null default 100"],
+    ["duplex_edge", "text not null default 'long'"],
+    ["collate_copies", "integer not null default 1"],
+    ["reverse_order", "integer not null default 0"],
+    ["detected_paper_size", "text"],
+  ];
+  for (const [col, def] of extraJobCols) {
+    if (!jobCols.some((c) => c.name === col)) {
+      db.exec(`alter table print_jobs add column ${col} ${def}`);
+    }
+  }
+
+  const empCols = db.prepare(`pragma table_info(employees)`).all() as Array<{
+    name: string;
+  }>;
+  const extraEmpCols: Array<[string, string]> = [
+    ["role", "text not null default 'user'"],
+    ["designation", "text not null default 'Employee'"],
+    ["department", "text not null default 'General'"],
+    ["shift", "text"],
+    ["reports_to", "text"],
+  ];
+  for (const [col, def] of extraEmpCols) {
+    if (!empCols.some((c) => c.name === col)) {
+      db.exec(`alter table employees add column ${col} ${def}`);
+    }
+  }
+
+  db.prepare(
+    `insert or ignore into print_settings (id, bw_cost_paise, color_cost_paise, paper_sheet_paise, updated_at)
+     values (1, 75, 350, 40, ?)`
+  ).run(new Date().toISOString());
 
   // Seed default local employees once if employees table is empty
   const cntRow = db.prepare(`select count(*) as cnt from employees`).get() as {
@@ -166,6 +273,21 @@ export function getLocalSqlite(): DatabaseSync {
         nowIso,
         nowIso
       );
+    }
+    const leadershipSeed: Array<[string, string, string, string, string, string, string | null, string | null]> = [
+      ["shyam@applywizz.ai", "Shyam", "AW-001", "super_admin", "CEO", "Leadership", null, null],
+      ["jagan@applywizz.ai", "Jagan", "AW-002", "super_admin", "CBO", "Leadership", null, null],
+      ["ramakrishna@applywizz.ai", "Rama Krishna", "AW-003", "super_admin", "COO", "Leadership", null, null],
+      ["manishareddy@applywizz.ai", "Manisha", "AW-004", "operations_admin", "HR Coordinator", "Operations", null, null],
+      ["ranjithkumar@applywizz.ai", "Ranjith Kumar", "AW-005", "operator", "Morning Office Assistant", "Office Operations", "morning", "manishareddy@applywizz.ai"],
+      ["raju.devulapally@applywizz.ai", "Raju Devulapally", "AW-006", "operator", "Night Office Assistant", "Office Operations", "night", "manishareddy@applywizz.ai"],
+    ];
+    const roleSeedStmt = db.prepare(
+      `insert or ignore into employees (email, name, employee_id, active, role, designation, department, shift, reports_to, created_at, updated_at)
+       values (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const [email, name, empId, role, desig, dept, shift, reportsTo] of leadershipSeed) {
+      roleSeedStmt.run(email, name, empId, role, desig, dept, shift, reportsTo, nowIso, nowIso);
     }
   }
 
@@ -193,11 +315,56 @@ export function mapSqliteJob(row: Record<string, unknown>): PrintJobRecord {
     sides: row.sides as "single" | "double",
     orientation:
       row.orientation === "landscape" ? "landscape" : "portrait",
+    pages_per_sheet:
+      Number(row.pages_per_sheet) === 2
+        ? 2
+        : Number(row.pages_per_sheet) === 4
+          ? 4
+          : 1,
+    margins:
+      row.margins === "minimum" || row.margins === "none"
+        ? row.margins
+        : "default",
+    scale_mode:
+      row.scale_mode === "shrink" ||
+      row.scale_mode === "actual" ||
+      row.scale_mode === "custom"
+        ? row.scale_mode
+        : "fit",
+    scale_percent: Number.isFinite(Number(row.scale_percent))
+      ? Math.min(200, Math.max(50, Number(row.scale_percent)))
+      : 100,
+    duplex_edge: row.duplex_edge === "short" ? "short" : "long",
+    collate_copies:
+      row.collate_copies === undefined || row.collate_copies === null
+        ? true
+        : Boolean(row.collate_copies),
+    reverse_order: Boolean(row.reverse_order),
+    detected_paper_size: row.detected_paper_size
+      ? String(row.detected_paper_size)
+      : null,
     target_printer: row.target_printer as "hp_m208dw" | "epson_l8050",
     requires_approval: Boolean(row.requires_approval),
     approved_by: row.approved_by ? String(row.approved_by) : null,
     approved_at: row.approved_at ? String(row.approved_at) : null,
     rejection_reason: row.rejection_reason ? String(row.rejection_reason) : null,
+    request_reason: row.request_reason ? String(row.request_reason) : null,
+    decision_by: row.decision_by ? String(row.decision_by) : null,
+    decision_at: row.decision_at ? String(row.decision_at) : null,
+    decision_type:
+      row.decision_type === "approved" ||
+      row.decision_type === "rejected" ||
+      row.decision_type === "cancelled"
+        ? row.decision_type
+        : null,
+    sheet_count:
+      row.sheet_count !== null && row.sheet_count !== undefined
+        ? Number(row.sheet_count)
+        : null,
+    estimated_cost_paise:
+      row.estimated_cost_paise !== null && row.estimated_cost_paise !== undefined
+        ? Number(row.estimated_cost_paise)
+        : null,
     status: row.status as PrintJobRecord["status"],
     windows_job_id: row.windows_job_id ? String(row.windows_job_id) : null,
     confirmed_pages:

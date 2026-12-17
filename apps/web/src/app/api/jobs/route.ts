@@ -7,6 +7,7 @@ import {
   downloadStoredBytes,
   findDraftJob,
   findJobByIdempotencyKey,
+  getCostSettings,
   getJobQueueStats,
   markDraftFailedInvalidPdf,
   removeStoredObject,
@@ -15,6 +16,11 @@ import {
 import { sendAdminApprovalAlert } from "@/lib/email";
 import { getAppUrl } from "@/lib/env";
 import { parsePageRange, resolvePrintRouting } from "@/lib/page-range";
+import { hasUnlimitedPrinting } from "@/lib/permissions";
+import {
+  calculateEstimatedCostPaise,
+  calculatePhysicalSheets,
+} from "@/lib/print-cost";
 import { findActiveEmployee } from "@/lib/sheets";
 import { getSystemStatus } from "@/lib/system-status";
 import type { PrintJobRecord, QueueStats } from "@/types/print";
@@ -25,9 +31,20 @@ const CreateJobSchema = z.object({
   colorMode: z.enum(["bw", "color"]),
   sides: z.enum(["single", "double"]),
   orientation: z.enum(["portrait", "landscape"]).default("portrait"),
+  pagesPerSheet: z
+    .union([z.literal(1), z.literal(2), z.literal(4)])
+    .default(1),
+  margins: z.enum(["default", "minimum", "none"]).default("default"),
+  scaleMode: z.enum(["fit", "shrink", "actual", "custom"]).default("fit"),
+  scalePercent: z.number().int().min(50).max(200).default(100),
+  duplexEdge: z.enum(["long", "short"]).default("long"),
+  collate: z.boolean().default(true),
+  reverseOrder: z.boolean().default(false),
+  detectedPaperSize: z.string().max(80).optional(),
   copies: z.number().int().min(1).max(MAX_COPIES),
   pageRange: z.string().max(120),
   queueIfOffline: z.boolean().optional(),
+  requestReason: z.string().max(240).optional(),
 });
 
 export function sanitizeJobForEmployee(
@@ -46,6 +63,16 @@ export function sanitizeJobForEmployee(
     colorMode: job.color_mode,
     sides: job.sides,
     orientation: job.orientation || "portrait",
+    pagesPerSheet: job.pages_per_sheet ?? 1,
+    margins: job.margins ?? "default",
+    scaleMode: job.scale_mode ?? "fit",
+    scalePercent: job.scale_percent ?? 100,
+    duplexEdge: job.duplex_edge ?? "long",
+    collate: job.collate_copies ?? true,
+    reverseOrder: job.reverse_order ?? false,
+    detectedPaperSize: job.detected_paper_size ?? null,
+    sheetCount: job.sheet_count ?? null,
+    estimatedCostPaise: job.estimated_cost_paise ?? null,
     targetPrinter: job.target_printer,
     requiresApproval: job.requires_approval,
     rejectionReason: job.rejection_reason,
@@ -94,9 +121,18 @@ export async function POST(req: Request) {
       colorMode,
       sides,
       orientation,
+      pagesPerSheet,
+      margins,
+      scaleMode,
+      scalePercent,
+      duplexEdge,
+      collate,
+      reverseOrder,
+      detectedPaperSize,
       copies,
       pageRange,
       queueIfOffline = false,
+      requestReason,
     } = parsed.data;
 
     const existingByKey = await findJobByIdempotencyKey(
@@ -158,7 +194,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: rangeCheck.error }, { status: 400 });
     }
 
-    const systemStatus = await getSystemStatus();
+    const [systemStatus, costRates] = await Promise.all([
+      getSystemStatus(),
+      getCostSettings(),
+    ]);
     const routing = resolvePrintRouting({
       colorMode,
       requestedSides: sides,
@@ -168,6 +207,25 @@ export async function POST(req: Request) {
       hpOnline: systemStatus.hp.online,
       epsonOnline: systemStatus.epson.online,
       bwFallbackToEpson: systemStatus.bwFallbackToEpson,
+      bypassApproval: hasUnlimitedPrinting(employee.role),
+    });
+
+    const sheetCount = calculatePhysicalSheets({
+      selectedPageCount: rangeCheck.count,
+      copies,
+      sides: routing.effectiveSides,
+      pagesPerSheet,
+    });
+    const effectiveDuplexEdge =
+      routing.targetPrinter === "epson_l8050" ||
+      routing.effectiveSides === "single"
+        ? "long"
+        : duplexEdge;
+    const estimatedCostPaise = calculateEstimatedCostPaise({
+      totalPrintPages: routing.totalPrintPages,
+      sheetCount,
+      colorMode,
+      rates: costRates,
     });
 
     const targetOnline =
@@ -209,8 +267,19 @@ export async function POST(req: Request) {
       colorMode,
       sides: routing.effectiveSides,
       orientation,
+      pagesPerSheet,
+      margins,
+      scaleMode,
+      scalePercent: scaleMode === "custom" ? scalePercent : 100,
+      duplexEdge: effectiveDuplexEdge,
+      collate,
+      reverseOrder,
+      detectedPaperSize: detectedPaperSize?.trim() || null,
       targetPrinter: routing.targetPrinter,
       requiresApproval: routing.requiresApproval,
+      requestReason: requestReason?.trim() || null,
+      sheetCount,
+      estimatedCostPaise,
       status: nextStatus,
       expiresAt,
     });

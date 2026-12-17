@@ -3,16 +3,26 @@
 from pathlib import Path
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
+from page_layout import compose_a4_pdf, needs_python_imposition
 
 
 def parse_page_range(raw: str, total_pages: int) -> list[int]:
-    """Return 1-indexed sorted page numbers matching `raw` (e.g. 'all' or '1-3, 5')."""
+    """Return 1-indexed sorted page numbers matching `raw` (e.g. 'all', 'odd', 'even', or '1-3, 5')."""
     if total_pages < 1:
         raise ValueError("PDF has zero pages")
 
     cleaned = (raw or "all").strip().lower()
     if cleaned in ("", "all"):
         return list(range(1, total_pages + 1))
+
+    if cleaned == "odd":
+        return [p for p in range(1, total_pages + 1) if p % 2 == 1]
+
+    if cleaned == "even":
+        evens = [p for p in range(1, total_pages + 1) if p % 2 == 0]
+        if not evens:
+            raise ValueError(f"This {total_pages}-page document has no even pages")
+        return evens
 
     selected: set[int] = set()
     for token in [t.strip() for t in cleaned.split(",") if t.strip()]:
@@ -63,10 +73,43 @@ def prepare_printable_pdf(
     page_range: str,
     output_pdf_path: Path,
     orientation: str = "portrait",
-) -> int:
-    """Normalize input document into a sliced, ready-to-print PDF."""
+    pages_per_sheet: int = 1,
+    margins: str = "default",
+    scale_mode: str = "fit",
+    scale_percent: int = 100,
+    reverse_order: bool = False,
+    copies: int = 1,
+    collate: bool = True,
+) -> tuple[int, bool]:
+    """
+    Normalize input document into a sliced, ready-to-print A4 PDF.
+    Returns (sheet_sides_per_copy, was_pre_imposed).
+    """
     if file_mime.startswith("image/"):
-        return convert_image_to_a4_pdf(input_path, output_pdf_path, orientation)
+        img_pdf = output_pdf_path.with_suffix(".img.pdf")
+        convert_image_to_a4_pdf(input_path, img_pdf, orientation)
+        if not needs_python_imposition(pages_per_sheet, margins, scale_mode) and (
+            collate or copies <= 1
+        ):
+            img_pdf.replace(output_pdf_path)
+            return 1, False
+        reader = PdfReader(str(img_pdf))
+        writer, sheet_sides = compose_a4_pdf(
+            reader=reader,
+            selected_pages=[1],
+            orientation=orientation,
+            pages_per_sheet=pages_per_sheet,
+            margins=margins,
+            scale_mode=scale_mode,
+            scale_percent=scale_percent,
+            reverse_order=False,
+            copies=copies,
+            collate=collate,
+        )
+        with output_pdf_path.open("wb") as handle:
+            writer.write(handle)
+        img_pdf.unlink(missing_ok=True)
+        return sheet_sides, needs_python_imposition(pages_per_sheet, margins, scale_mode)
 
     reader = PdfReader(str(input_path))
     if reader.is_encrypted:
@@ -74,12 +117,22 @@ def prepare_printable_pdf(
 
     total_pages = len(reader.pages)
     pages_to_print = parse_page_range(page_range, total_pages)
+    pre_imposed = needs_python_imposition(pages_per_sheet, margins, scale_mode)
 
-    writer = PdfWriter()
-    for page_num in pages_to_print:
-        writer.add_page(reader.pages[page_num - 1])
+    writer, sheet_sides = compose_a4_pdf(
+        reader=reader,
+        selected_pages=pages_to_print,
+        orientation=orientation,
+        pages_per_sheet=pages_per_sheet,
+        margins=margins,
+        scale_mode=scale_mode,
+        scale_percent=scale_percent,
+        reverse_order=reverse_order,
+        copies=copies,
+        collate=collate,
+    )
 
     with output_pdf_path.open("wb") as handle:
         writer.write(handle)
 
-    return len(pages_to_print)
+    return sheet_sides, pre_imposed

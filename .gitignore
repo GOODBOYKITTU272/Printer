@@ -15,3 +15,8 @@ windows-agent/temp/
 .DS_Store
 .vercel
 .env*
+
+# Local test artifacts & confidential office spreadsheets
+"printing testing /"
+printing testing /
+*.xlsx

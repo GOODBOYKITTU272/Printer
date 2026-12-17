@@ -24,17 +24,30 @@ def build_sumatra_settings(
     sides: str,
     copies: int,
     orientation: str = "portrait",
+    scale_mode: str = "fit",
+    duplex_edge: str = "long",
+    pre_imposed: bool = False,
 ) -> str:
     """
     Build SumatraPDF -print-settings flags.
+    Both ApplyWizz printers hold A4 trays only (`paper=A4`).
     Hardware invariant: Epson L8050 never receives duplex flags (prevents manual-flip popup).
     """
-    parts = ["fit", f"{copies}x"]
+    if pre_imposed or scale_mode == "actual":
+        scale_flag = "noscale"
+    elif scale_mode == "shrink":
+        scale_flag = "shrink"
+    else:
+        scale_flag = "fit"
+
+    parts = [scale_flag, "paper=A4", f"{copies}x"]
 
     if target_printer == "epson_l8050":
         parts.append("simplex")
+    elif sides == "double":
+        parts.append("duplexshort" if duplex_edge == "short" else "duplexlong")
     else:
-        parts.append("duplexlong" if sides == "double" else "simplex")
+        parts.append("simplex")
 
     parts.append("landscape" if orientation == "landscape" else "portrait")
     parts.append("color" if color_mode == "color" else "monochrome")
@@ -72,6 +85,9 @@ def dispatch_print_job(
     copies: int,
     expected_pages: int,
     orientation: str = "portrait",
+    scale_mode: str = "fit",
+    duplex_edge: str = "long",
+    pre_imposed: bool = False,
 ) -> DispatchResult:
     """Send PDF to HP M208dw or Epson L8050 and monitor Windows spooler completion."""
     if platform.system() != "Windows":
@@ -98,7 +114,14 @@ def dispatch_print_job(
     existing_ids = {str(j.get("Id")) for j in _list_print_jobs(printer_name)}
 
     settings = build_sumatra_settings(
-        target_printer, color_mode, sides, copies, orientation
+        target_printer,
+        color_mode,
+        sides,
+        copies,
+        orientation,
+        scale_mode=scale_mode,
+        duplex_edge=duplex_edge,
+        pre_imposed=pre_imposed,
     )
     cmd = [
         str(sumatra),

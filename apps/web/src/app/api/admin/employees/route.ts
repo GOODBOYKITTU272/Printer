@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAdminAuthenticated } from "@/lib/auth";
+import { recordAudit } from "@/lib/audit";
+import { resolveAdminActor } from "@/lib/auth";
 import { ALLOWED_EMAIL_DOMAIN } from "@/lib/constants";
 import {
   listAllEmployees,
   setEmployeeActiveStatus,
+  updateEmployeeRole,
   upsertEmployeesList,
 } from "@/lib/db";
+import { canAssignRole } from "@/lib/permissions";
 import { isAllowedDomainEmail, normalizeEmail } from "@/lib/sheets";
 
 export const dynamic = "force-dynamic";
@@ -28,15 +31,17 @@ const ToggleActiveSchema = z.object({
 });
 
 export async function GET() {
-  if (!(await isAdminAuthenticated())) {
+  const actor = await resolveAdminActor();
+  if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const employees = await listAllEmployees();
-  return NextResponse.json({ employees });
+  return NextResponse.json({ employees, actor });
 }
 
 export async function POST(req: Request) {
-  if (!(await isAdminAuthenticated())) {
+  const actor = await resolveAdminActor();
+  if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -82,7 +87,16 @@ export async function POST(req: Request) {
         });
       }
 
-      const count = await upsertEmployeesList(items);
+      const count = await upsertEmployeesList(items, {
+        preserveExistingActiveAndRole: true,
+      });
+      await recordAudit({
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "bulk_import_employees",
+        targetType: "employees",
+        details: { count },
+      });
       return NextResponse.json({ ok: true, count });
     }
 
@@ -122,12 +136,45 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  if (!(await isAdminAuthenticated())) {
+  const actor = await resolveAdminActor();
+  if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const body = await req.json();
+    if (typeof body?.role === "string") {
+      const roleParsed = z
+        .object({
+          email: z.string().email(),
+          role: z.enum(["super_admin", "operations_admin", "operator", "user"]),
+          designation: z.string().max(120).optional(),
+          shift: z.enum(["morning", "night"]).nullable().optional(),
+        })
+        .safeParse(body);
+      if (!roleParsed.success) {
+        return NextResponse.json({ error: "Invalid role payload." }, { status: 400 });
+      }
+      if (!canAssignRole(actor.role, roleParsed.data.role)) {
+        return NextResponse.json(
+          { error: "Only Super Admins can assign admin privileges." },
+          { status: 403 }
+        );
+      }
+      const updated = await updateEmployeeRole(roleParsed.data);
+      if (!updated) {
+        return NextResponse.json({ error: "Employee not found." }, { status: 404 });
+      }
+      await recordAudit({
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "update_employee_role",
+        targetType: "employee",
+        targetId: updated.email,
+        details: { role: updated.role },
+      });
+      return NextResponse.json({ ok: true, employee: updated });
+    }
     const parsed = ToggleActiveSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request." }, { status: 400 });

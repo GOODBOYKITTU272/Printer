@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
+import { PrintConfirmationDialog } from "@/components/employee/PrintConfirmationDialog";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
 import {
   WorkEmailInput,
@@ -68,6 +69,7 @@ export function VerifyPrintScreen({
   const [cooldown, setCooldown] = useState(0);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedJob, setSubmittedJob] = useState<SubmittedJobState | null>(
     null
@@ -147,35 +149,52 @@ export function VerifyPrintScreen({
     }
   }
 
-  async function handleVerifyAndPrint() {
+  async function handleVerifyOtpOnly() {
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      const otp = otpDigits.join("");
+      if (otp.length !== 6) {
+        throw new Error("Enter the 6-digit OTP sent to your email.");
+      }
+
+      const verifyRes = await fetch("/api/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: resolveWorkEmail(email), otp }),
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok) {
+        throw new Error(verifyData.error || "Invalid verification code.");
+      }
+
+      onSessionChange({
+        authenticated: true,
+        email: verifyData.email,
+        name: verifyData.name,
+        employeeId: verifyData.employeeId,
+        role: verifyData.role || "user",
+        designation: verifyData.designation || null,
+        shift: verifyData.shift || null,
+        unlimitedPrinting: Boolean(verifyData.unlimitedPrinting),
+        canAccessAdmin: Boolean(verifyData.canAccessAdmin),
+        canAccessOperator: Boolean(verifyData.canAccessOperator),
+      });
+      setConfirmOpen(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to verify OTP."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmPrint(requestReason?: string) {
     setErrorMsg(null);
     setSubmitting(true);
 
     try {
-      if (!session.authenticated) {
-        const otp = otpDigits.join("");
-        if (otp.length !== 6) {
-          throw new Error("Enter the 6-digit OTP sent to your email.");
-        }
-
-        const verifyRes = await fetch("/api/auth/verify-otp", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: resolveWorkEmail(email), otp }),
-        });
-        const verifyData = await verifyRes.json();
-        if (!verifyRes.ok) {
-          throw new Error(verifyData.error || "Invalid verification code.");
-        }
-
-        onSessionChange({
-          authenticated: true,
-          email: verifyData.email,
-          name: verifyData.name,
-          employeeId: verifyData.employeeId,
-        });
-      }
-
       const jobRes = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -185,9 +204,18 @@ export function VerifyPrintScreen({
           colorMode: draft.colorMode,
           sides: draft.sides,
           orientation: draft.orientation,
+          pagesPerSheet: draft.pagesPerSheet,
+          margins: draft.margins,
+          scaleMode: draft.scaleMode,
+          scalePercent: draft.scalePercent,
+          duplexEdge: draft.duplexEdge,
+          collate: draft.collate,
+          reverseOrder: draft.reverseOrder,
+          detectedPaperSize: draft.detectedPaperSize || undefined,
           copies: draft.copies,
           pageRange: draft.pageRangeInput,
           queueIfOffline: draft.queueIfOffline,
+          requestReason,
         }),
       });
       const jobData = await jobRes.json();
@@ -198,11 +226,18 @@ export function VerifyPrintScreen({
             email: null,
             name: null,
             employeeId: null,
+            role: "user",
+            designation: null,
+            shift: null,
+            unlimitedPrinting: false,
+            canAccessAdmin: false,
+            canAccessOperator: false,
           });
         }
         throw new Error(jobData.error || "Unable to submit print job.");
       }
 
+      setConfirmOpen(false);
       setSubmittedJob(jobData.job);
     } catch (err) {
       setErrorMsg(
@@ -220,6 +255,12 @@ export function VerifyPrintScreen({
       email: null,
       name: null,
       employeeId: null,
+      role: "user",
+      designation: null,
+      shift: null,
+      unlimitedPrinting: false,
+      canAccessAdmin: false,
+      canAccessOperator: false,
     });
     setEmail("");
     setOtpSent(false);
@@ -296,13 +337,31 @@ export function VerifyPrintScreen({
             </div>
             <div className="flex flex-wrap gap-1.5">
               <StatusBadge tone="primary">
-                {draft.colorMode === "color" ? "Color • Epson" : "B&W • HP"}
+                {draft.colorMode === "color" ? "Color" : "B&W"} •{" "}
+                {draft.targetPrinter === "epson_l8050"
+                  ? "Epson L8050"
+                  : "HP M208dw"}
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {draft.sides === "double" ? "Double-sided" : "Single-sided"}
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {draft.orientation === "landscape" ? "Landscape" : "Portrait"}
+              </StatusBadge>
+              <StatusBadge tone="neutral">A4</StatusBadge>
+              {draft.pagesPerSheet > 1 && (
+                <StatusBadge tone="primary">
+                  {draft.pagesPerSheet}/sheet
+                </StatusBadge>
+              )}
+              <StatusBadge tone="neutral">
+                {draft.scaleMode === "actual"
+                  ? "100% Scale"
+                  : draft.scaleMode === "custom"
+                    ? `${draft.scalePercent}% Scale`
+                    : draft.scaleMode === "shrink"
+                      ? "Shrink Oversized"
+                      : "Fit to Page"}
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {draft.normalizedRange === "all"
@@ -422,7 +481,7 @@ export function VerifyPrintScreen({
                               !submitting
                             ) {
                               e.preventDefault();
-                              void handleVerifyAndPrint();
+                              void handleVerifyOtpOnly();
                             }
                           }}
                           className="h-12 text-center font-mono text-lg font-bold rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] focus:outline-none focus:border-[#2C76FF]"
@@ -634,22 +693,28 @@ export function VerifyPrintScreen({
               (!session.authenticated &&
                 (!otpSent || otpDigits.join("").length !== 6))
             }
-            onClick={() => void handleVerifyAndPrint()}
+            onClick={() => {
+              if (!session.authenticated) {
+                void handleVerifyOtpOnly();
+              } else {
+                setConfirmOpen(true);
+              }
+            }}
             className="min-h-[48px] text-base"
           >
             {submitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Submitting...
+                Verifying...
               </>
             ) : session.authenticated ? (
-              draft.requiresApproval ? (
-                "Submit for Admin Approval"
+              draft.requiresApproval && !session.unlimitedPrinting ? (
+                "Review Approval Request"
               ) : (
-                "Print Now"
+                "Confirm & Print"
               )
             ) : (
-              "Verify & Print Now"
+              "Verify Email"
             )}
           </Button>
         ) : (
@@ -671,6 +736,15 @@ export function VerifyPrintScreen({
           </div>
         )}
       </footer>
+
+      <PrintConfirmationDialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        draft={draft}
+        session={session}
+        submitting={submitting}
+        onConfirm={(reason) => void handleConfirmPrint(reason)}
+      />
     </div>
   );
 }

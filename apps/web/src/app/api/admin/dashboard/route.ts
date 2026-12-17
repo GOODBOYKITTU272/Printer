@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { isAdminAuthenticated } from "@/lib/auth";
+import { resolveAdminActor } from "@/lib/auth";
 import { getAdminDashboardLists } from "@/lib/db";
 import { failTimedOutPrintingJobs, getSystemStatus } from "@/lib/system-status";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  if (!(await isAdminAuthenticated())) {
+  const actor = await resolveAdminActor();
+  if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -18,6 +19,7 @@ export async function GET() {
     ]);
 
     return NextResponse.json({
+      actor,
       pendingApprovals,
       recentJobs,
       systemStatus,

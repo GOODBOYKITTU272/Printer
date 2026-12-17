@@ -79,6 +79,7 @@ export function HomeFlow({
     <UploadConfigScreen
       systemStatus={systemStatus}
       initialDraft={draft}
+      unlimitedPrinting={session.unlimitedPrinting}
       onContinue={(nextDraft) => {
         setDraft(nextDraft);
         setStep(2);

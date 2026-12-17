@@ -56,6 +56,16 @@ export async function POST(req: Request) {
         sides:
           claimed.target_printer === "epson_l8050" ? "single" : claimed.sides,
         orientation: claimed.orientation || "portrait",
+        pagesPerSheet: claimed.pages_per_sheet ?? 1,
+        margins: claimed.margins ?? "default",
+        scaleMode: claimed.scale_mode ?? "fit",
+        scalePercent: claimed.scale_percent ?? 100,
+        duplexEdge:
+          claimed.target_printer === "epson_l8050" || claimed.sides === "single"
+            ? "long"
+            : claimed.duplex_edge ?? "long",
+        collate: claimed.collate_copies ?? true,
+        reverseOrder: claimed.reverse_order ?? false,
         targetPrinter: claimed.target_printer,
         downloadUrl,
       },

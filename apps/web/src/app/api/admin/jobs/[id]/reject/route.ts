@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAdminAuthenticated } from "@/lib/auth";
+import { recordAudit } from "@/lib/audit";
+import { resolveAdminActor } from "@/lib/auth";
 import { rejectPendingOrQueuedJob } from "@/lib/db";
 import { sendPrintIssueEmail } from "@/lib/email";
 import { getAppUrl } from "@/lib/env";
@@ -14,7 +15,8 @@ export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAdminAuthenticated())) {
+  const actor = await resolveAdminActor();
+  if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -24,15 +26,24 @@ export async function POST(
     const parsed = RejectSchema.safeParse(raw);
     const reason =
       (parsed.success ? parsed.data.reason?.trim() : undefined) ||
-      "Declined by Admin";
+      "Declined by Office Admin";
 
-    const updated = await rejectPendingOrQueuedJob(id, reason);
+    const updated = await rejectPendingOrQueuedJob(id, reason, actor.email);
     if (!updated) {
       return NextResponse.json(
         { error: "Job not found or already processed." },
         { status: 404 }
       );
     }
+
+    await recordAudit({
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: "reject_job",
+      targetType: "print_job",
+      targetId: updated.id,
+      details: { employeeEmail: updated.employee_email, reason },
+    });
 
     await appendPrintLog(updated);
     void sendPrintIssueEmail(updated, getAppUrl(req));

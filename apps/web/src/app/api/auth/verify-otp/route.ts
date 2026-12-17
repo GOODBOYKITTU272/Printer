@@ -7,6 +7,7 @@ import {
   signEmployeeCookie,
   timingSafeEqualStr,
 } from "@/lib/auth";
+import { getRoleCapabilities } from "@/lib/permissions";
 import {
   findLatestUnusedOtp,
   incrementOtpAttempt,
@@ -73,11 +74,18 @@ export async function POST(req: Request) {
     await markOtpUsed(challenge.id);
 
     const token = await signEmployeeCookie(email);
+    const caps = getRoleCapabilities(employee.role);
     const res = NextResponse.json({
       authenticated: true,
       email: employee.email,
       name: employee.name,
       employeeId: employee.employeeId,
+      role: employee.role,
+      designation: employee.designation,
+      shift: employee.shift,
+      unlimitedPrinting: caps.unlimitedPrinting,
+      canAccessAdmin: caps.canAccessAdmin,
+      canAccessOperator: caps.canSubmitChecklist,
     });
     res.cookies.set(EMP_COOKIE_NAME, token, EMPLOYEE_COOKIE_OPTIONS);
     return res;

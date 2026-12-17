@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { isAdminAuthenticated } from "@/lib/auth";
+import { resolveAdminActor } from "@/lib/auth";
 import { PRINTER_LABELS } from "@/lib/constants";
-import { listRecentPrintLogsForExport } from "@/lib/db";
+import { listJobsForAnalytics } from "@/lib/db";
+import { getReportingBounds } from "@/lib/reporting-period";
 
 export const dynamic = "force-dynamic";
 
@@ -10,12 +11,26 @@ function csvEscape(val: unknown): string {
   return `"${s}"`;
 }
 
-export async function GET() {
-  if (!(await isAdminAuthenticated())) {
+export async function GET(req: Request) {
+  const actor = await resolveAdminActor();
+  if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const jobs = await listRecentPrintLogsForExport();
+  const url = new URL(req.url);
+  const bounds = getReportingBounds({
+    range: url.searchParams.get("range") || "all",
+    startDate: url.searchParams.get("start"),
+    endDate: url.searchParams.get("end"),
+  });
+
+  const allJobs = await listJobsForAnalytics(bounds.startIso, bounds.endIso);
+  const jobs = allJobs.filter((job) => {
+    const ts = job.completed_at || job.created_at;
+    if (bounds.startIso && ts < bounds.startIso) return false;
+    if (bounds.endIso && ts > bounds.endIso) return false;
+    return true;
+  });
   const header = [
     "Timestamp",
     "Job_ID",

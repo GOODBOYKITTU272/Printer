@@ -52,13 +52,17 @@ export async function createSignedDownloadUrl(
   return data.signedUrl;
 }
 
-export async function deleteStorageObject(storagePath: string | null) {
-  if (!storagePath) return;
+export async function deleteStorageObject(
+  storagePath: string | null
+): Promise<boolean> {
+  if (!storagePath) return true;
   const supabase = getSupabaseAdmin();
   const { error } = await supabase.storage
     .from(STORAGE_BUCKET)
     .remove([storagePath]);
   if (error) {
     console.error("Failed to delete storage object:", storagePath, error.message);
+    return false;
   }
+  return true;
 }

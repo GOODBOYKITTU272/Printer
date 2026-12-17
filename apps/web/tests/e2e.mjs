@@ -638,7 +638,212 @@ async function run() {
     assert.ok(hist.undelivered.some((j) => j.id === job4.id && j.status === "rejected"));
     console.log("15. [PASS] /api/my-prints returns Delivered & Undelivered history");
 
-    console.log("\nALL 15 REAL END-TO-END TESTS PASSED!");
+    // Helper: OTP sign-in for a seeded role user
+    async function loginAsEmployee(email) {
+      const sRes = await fetch(`${BASE_URL}/api/auth/send-otp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      assert.equal(sRes.status, 200, `OTP send failed for ${email}`);
+      const oRes = await fetch(
+        `${BASE_URL}/api/dev/last-otp?email=${encodeURIComponent(email)}`
+      );
+      const { otp } = await oRes.json();
+      const vRes = await fetch(`${BASE_URL}/api/auth/verify-otp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, otp }),
+      });
+      assert.equal(vRes.status, 200);
+      const body = await vRes.json();
+      const cookie = extractCookie(vRes.headers.get("set-cookie"), "aw_emp_session");
+      assert.ok(cookie, `Missing cookie for ${email}`);
+      return { cookie, body };
+    }
+
+    // Test 16: Super Admin (ramakrishna@applywizz.ai) unlimited printing + analytics access
+    const superAdmin = await loginAsEmployee("ramakrishna@applywizz.ai");
+    assert.equal(superAdmin.body.role, "super_admin");
+    assert.equal(superAdmin.body.unlimitedPrinting, true);
+    const saDraft = await uploadDraft(pdf12, "COO_Deck.pdf", 12);
+    const saJobRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: superAdmin.cookie },
+      body: JSON.stringify({
+        draftId: saDraft.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        orientation: "landscape",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    const { job: saJob } = await saJobRes.json();
+    assert.equal(saJob.requiresApproval, false, "Super Admin must bypass >10p approval");
+    assert.equal(saJob.status, "queued");
+    const saClaim = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const saClaimed = (await saClaim.json()).job;
+    assert.equal(saClaimed.id, saJob.id);
+    await fetch(`${BASE_URL}/api/agent/jobs/${saJob.id}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "completed", confirmedPages: 12 }),
+    });
+    console.log("16. [PASS] Super Admin OTP auth + unlimited approval-free printing");
+
+    // Test 17: Operations Admin (manishareddy@applywizz.ai) unlimited print + policy restriction
+    const opsAdmin = await loginAsEmployee("manishareddy@applywizz.ai");
+    assert.equal(opsAdmin.body.role, "operations_admin");
+    assert.equal(opsAdmin.body.unlimitedPrinting, true);
+    const policyRes = await fetch(`${BASE_URL}/api/admin/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opsAdmin.cookie },
+      body: JSON.stringify({ approvalPageThreshold: 20 }),
+    });
+    assert.equal(policyRes.status, 403, "Operations Admin cannot change printing policies");
+    const roleEscRes = await fetch(`${BASE_URL}/api/admin/employees`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: opsAdmin.cookie },
+      body: JSON.stringify({ email: "alex@applywizz.ai", role: "super_admin" }),
+    });
+    assert.equal(roleEscRes.status, 403, "Operations Admin cannot assign super_admin");
+    console.log("17. [PASS] Operations Admin permissions & privilege boundaries enforced");
+
+    // Test 18: Operator (ranjithkumar@applywizz.ai) approval limit + checklist + issue report
+    const opUser = await loginAsEmployee("ranjithkumar@applywizz.ai");
+    assert.equal(opUser.body.role, "operator");
+    assert.equal(opUser.body.unlimitedPrinting, false);
+    const opDraft = await uploadDraft(pdf12, "Shift_Packet.pdf", 12);
+    const opJobRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opUser.cookie },
+      body: JSON.stringify({
+        draftId: opDraft.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        orientation: "portrait",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    const { job: opJob } = await opJobRes.json();
+    assert.equal(opJob.requiresApproval, true, "Operator >10p must require approval");
+    const opDeniedRes = await fetch(`${BASE_URL}/api/admin/analytics?range=today`, {
+      headers: { Cookie: opUser.cookie },
+    });
+    assert.equal(opDeniedRes.status, 401, "Operator must be denied admin analytics");
+
+    const chkRes = await fetch(`${BASE_URL}/api/operator/checklist`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opUser.cookie },
+      body: JSON.stringify({
+        shift: "morning",
+        hpChecked: true,
+        epsonChecked: true,
+        paperChecked: true,
+        consumablesChecked: true,
+        notes: "Paper stocked",
+      }),
+    });
+    assert.equal(chkRes.status, 200);
+    const issRes = await fetch(`${BASE_URL}/api/operator/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opUser.cookie },
+      body: JSON.stringify({
+        printerId: "hp_m208dw",
+        issueType: "toner_low",
+        description: "HP toner indicator blinking",
+      }),
+    });
+    assert.equal(issRes.status, 200);
+    console.log("18. [PASS] Operator >10p gate, analytics block, checklist & issue API");
+
+    // Test 19: Analytics & Operations overview APIs for Super Admin
+    const anaRes = await fetch(`${BASE_URL}/api/admin/analytics?range=today`, {
+      headers: { Cookie: superAdmin.cookie },
+    });
+    assert.equal(anaRes.status, 200);
+    const anaData = await anaRes.json();
+    assert.ok(anaData.analytics.kpis.totalPages > 0);
+    assert.ok(anaData.analytics.topConsumers.length > 0);
+
+    const opsOverviewRes = await fetch(`${BASE_URL}/api/admin/operations`, {
+      headers: { Cookie: superAdmin.cookie },
+    });
+    assert.equal(opsOverviewRes.status, 200);
+    const opsOverview = await opsOverviewRes.json();
+    assert.ok(opsOverview.checklists.some((c) => c.operator_email === "ranjithkumar@applywizz.ai"));
+    assert.ok(opsOverview.issues.some((i) => i.reported_by === "ranjithkumar@applywizz.ai"));
+    console.log("19. [PASS] Admin Analytics KPIs & Operations shift/issue feeds verified");
+
+    // Test 20: Advanced Windows Ctrl+P Settings (N-up 4, odd pages, actual 100% scale, landscape short-edge duplex, reverse order)
+    const advDraft = await uploadDraft(pdf12, "Slides_Handout.pdf", 12);
+    const advJobRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: superAdmin.cookie },
+      body: JSON.stringify({
+        draftId: advDraft.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        orientation: "landscape",
+        pagesPerSheet: 4,
+        margins: "minimum",
+        scaleMode: "actual",
+        scalePercent: 100,
+        duplexEdge: "short",
+        collate: false,
+        reverseOrder: true,
+        detectedPaperSize: "Wide Landscape (339 x 191 mm)",
+        copies: 2,
+        pageRange: "odd",
+      }),
+    });
+    assert.equal(advJobRes.status, 200);
+    const { job: advJob } = await advJobRes.json();
+    assert.equal(advJob.pageRange, "odd");
+    assert.equal(advJob.selectedPageCount, 6);
+    assert.equal(advJob.pagesPerSheet, 4);
+    assert.equal(advJob.margins, "minimum");
+    assert.equal(advJob.scaleMode, "actual");
+    assert.equal(advJob.duplexEdge, "short");
+    assert.equal(advJob.collate, false);
+    assert.equal(advJob.reverseOrder, true);
+    assert.equal(advJob.sheetCount, 2, "6 odd pages @ 4-up duplex x 2 copies = 2 sheets");
+
+    const advClaimRes = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    const { job: advClaim } = await advClaimRes.json();
+    assert.equal(advClaim.id, advJob.id);
+    assert.equal(advClaim.pagesPerSheet, 4);
+    assert.equal(advClaim.margins, "minimum");
+    assert.equal(advClaim.scaleMode, "actual");
+    assert.equal(advClaim.duplexEdge, "short");
+    assert.equal(advClaim.collate, false);
+    assert.equal(advClaim.reverseOrder, true);
+
+    await fetch(`${BASE_URL}/api/agent/jobs/${advJob.id}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "completed", confirmedPages: 4 }),
+    });
+    console.log("20. [PASS] Advanced Windows Ctrl+P N-up/Scale/Odd/Short-edge duplex persisted & claimed by agent");
+
+    console.log("\nALL 20 REAL END-TO-END TESTS PASSED!");
   } catch (err) {
     console.error("\nE2E TEST FAILED:", err);
     console.error("Server logs:\n", serverLogs);

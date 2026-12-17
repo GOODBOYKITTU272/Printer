@@ -5,24 +5,17 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   AlertTriangle,
-  Check,
   Clock,
-  Droplet,
   Eye,
   FileText,
   History,
   Image as ImageIcon,
-  Minus,
-  Plus,
   Upload,
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
-import {
-  Button,
-  Card,
-  SegmentedToggle,
-  StatusBadge,
-} from "@/components/ui/Primitives";
+import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
+import { PrintPreviewPane } from "@/components/employee/PrintPreviewPane";
+import { PrintSettingsPanel } from "@/components/employee/PrintSettingsPanel";
 import {
   ALLOWED_MIMES,
   MAX_COPIES,
@@ -35,9 +28,20 @@ import {
   readFileAsDataUrl,
   renderPdfPageToDataUrl,
 } from "@/lib/pdf-preview";
+import {
+  computeLayoutSummary,
+  inspectPdfPages,
+  recommendedDuplexEdge,
+} from "@/lib/print-layout";
 import type {
   ColorMode,
+  DuplexEdge,
+  MarginsMode,
   OrientationMode,
+  PageSelectionMode,
+  PagesPerSheet,
+  PdfInspectionSummary,
+  ScaleMode,
   SidesMode,
   SystemStatusResponse,
 } from "@/types/print";
@@ -59,6 +63,15 @@ export interface PreparedDraftState {
   colorMode: ColorMode;
   sides: SidesMode;
   orientation: OrientationMode;
+  pagesPerSheet: PagesPerSheet;
+  margins: MarginsMode;
+  scaleMode: ScaleMode;
+  scalePercent: number;
+  duplexEdge: DuplexEdge;
+  collate: boolean;
+  reverseOrder: boolean;
+  detectedPaperSize: string | null;
+  sheetCount: number;
   copies: number;
   pageRangeInput: string;
   selectedPageCount: number;
@@ -73,12 +86,38 @@ export interface PreparedDraftState {
 interface UploadConfigScreenProps {
   systemStatus: SystemStatusResponse | null;
   initialDraft: PreparedDraftState | null;
+  unlimitedPrinting?: boolean;
   onContinue: (draft: PreparedDraftState) => void;
+}
+
+function initialSelectionModeFromDraft(
+  draft: PreparedDraftState | null
+): PageSelectionMode {
+  if (!draft || draft.pageRangeInput === "all") return "all";
+  if (draft.pageRangeInput === "odd") return "odd";
+  if (draft.pageRangeInput === "even") return "even";
+  return "custom";
+}
+
+function probeImageOrientation(dataUrl: string): Promise<OrientationMode> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined") {
+      resolve("portrait");
+      return;
+    }
+    const img = new window.Image();
+    img.onload = () => {
+      resolve(img.naturalWidth > img.naturalHeight ? "landscape" : "portrait");
+    };
+    img.onerror = () => resolve("portrait");
+    img.src = dataUrl;
+  });
 }
 
 export function UploadConfigScreen({
   systemStatus,
   initialDraft,
+  unlimitedPrinting = false,
   onContinue,
 }: UploadConfigScreenProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -102,18 +141,43 @@ export function UploadConfigScreen({
   const [sides, setSides] = useState<SidesMode>(
     initialDraft?.sides || "double"
   );
+  const [duplexEdge, setDuplexEdge] = useState<DuplexEdge>(
+    initialDraft?.duplexEdge || "long"
+  );
   const [orientation, setOrientation] = useState<OrientationMode>(
     initialDraft?.orientation || "portrait"
   );
   const [copies, setCopies] = useState(initialDraft?.copies || 1);
-  const [rangeMode, setRangeMode] = useState<"all" | "custom">(
-    initialDraft && initialDraft.pageRangeInput !== "all" ? "custom" : "all"
+  const [collate, setCollate] = useState(initialDraft?.collate ?? true);
+
+  const [pageSelectionMode, setPageSelectionMode] = useState<PageSelectionMode>(
+    () => initialSelectionModeFromDraft(initialDraft)
   );
   const [customRange, setCustomRange] = useState(
-    initialDraft && initialDraft.pageRangeInput !== "all"
+    initialDraft &&
+      !["all", "odd", "even"].includes(initialDraft.pageRangeInput)
       ? initialDraft.pageRangeInput
       : "1"
   );
+  const [activePreviewSourcePage, setActivePreviewSourcePage] = useState(1);
+
+  const [pagesPerSheet, setPagesPerSheet] = useState<PagesPerSheet>(
+    initialDraft?.pagesPerSheet || 1
+  );
+  const [margins, setMargins] = useState<MarginsMode>(
+    initialDraft?.margins || "default"
+  );
+  const [scaleMode, setScaleMode] = useState<ScaleMode>(
+    initialDraft?.scaleMode || "fit"
+  );
+  const [scalePercent, setScalePercent] = useState(
+    initialDraft?.scalePercent || 100
+  );
+  const [reverseOrder, setReverseOrder] = useState(
+    initialDraft?.reverseOrder ?? false
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [queueIfOffline, setQueueIfOffline] = useState(
     initialDraft?.queueIfOffline ?? false
   );
@@ -125,17 +189,38 @@ export function UploadConfigScreen({
     initialDraft?.thumbnailDataUrl ?? null
   );
   const [pdfBuffer, setPdfBuffer] = useState<ArrayBuffer | null>(null);
+  const [inspection, setInspection] = useState<PdfInspectionSummary | null>(
+    null
+  );
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const hasFile = Boolean(selectedFile || existingDraft);
 
+  const effectiveRangeInput = useMemo(() => {
+    if (pageSelectionMode === "all") return "all";
+    if (pageSelectionMode === "odd") return "odd";
+    if (pageSelectionMode === "even") return "even";
+    if (pageSelectionMode === "current") {
+      const clamped = Math.max(
+        1,
+        Math.min(sourcePageCount || 1, activePreviewSourcePage)
+      );
+      return String(clamped);
+    }
+    return customRange;
+  }, [
+    pageSelectionMode,
+    sourcePageCount,
+    activePreviewSourcePage,
+    customRange,
+  ]);
+
   const rangeCheck = useMemo(() => {
-    if (!sourcePageCount) return { ok: false, normalized: "all", count: 0 };
-    return parsePageRange(
-      rangeMode === "all" ? "all" : customRange,
-      sourcePageCount
-    );
-  }, [rangeMode, customRange, sourcePageCount]);
+    if (!sourcePageCount) {
+      return { ok: false, normalized: "all", count: 0, pages: [] as number[] };
+    }
+    return parsePageRange(effectiveRangeInput, sourcePageCount);
+  }, [effectiveRangeInput, sourcePageCount]);
 
   const threshold = systemStatus?.approvalPageThreshold ?? 10;
   const hpOnline = systemStatus?.hp.online ?? false;
@@ -153,6 +238,7 @@ export function UploadConfigScreen({
       hpOnline,
       epsonOnline,
       bwFallbackToEpson: fallbackEnabled,
+      bypassApproval: unlimitedPrinting,
     });
   }, [
     colorMode,
@@ -165,7 +251,32 @@ export function UploadConfigScreen({
     hpOnline,
     epsonOnline,
     fallbackEnabled,
+    unlimitedPrinting,
   ]);
+
+  const layoutSummary = useMemo(
+    () =>
+      computeLayoutSummary({
+        selectedPageCount: rangeCheck.ok
+          ? rangeCheck.count
+          : sourcePageCount || 1,
+        copies,
+        sides: routing.effectiveSides,
+        pagesPerSheet,
+        scaleMode,
+        scalePercent,
+      }),
+    [
+      rangeCheck.ok,
+      rangeCheck.count,
+      sourcePageCount,
+      copies,
+      routing.effectiveSides,
+      pagesPerSheet,
+      scaleMode,
+      scalePercent,
+    ]
+  );
 
   const sidesLockedToSingle = routing.targetPrinter === "epson_l8050";
 
@@ -183,7 +294,7 @@ export function UploadConfigScreen({
 
     if (!ALLOWED_MIMES.includes(file.type as (typeof ALLOWED_MIMES)[number])) {
       setFileError(
-        "Unsupported format. Please choose a PDF, JPG, PNG, or WEBP."
+        "Unsupported file type. Only PDF, JPG, PNG, and WEBP can be printed directly (for Excel/Word files, please Save/Export as PDF first)."
       );
       return;
     }
@@ -198,6 +309,7 @@ export function UploadConfigScreen({
       let pages = 1;
       let thumb: string | null = null;
       let bufferCopy: ArrayBuffer | null = null;
+      let nextInspection: PdfInspectionSummary | null = null;
 
       if (file.type === "application/pdf") {
         const buffer = await file.arrayBuffer();
@@ -208,6 +320,16 @@ export function UploadConfigScreen({
             ignoreEncryption: false,
           });
           pages = pdf.getPageCount();
+          const pageDims = pdf.getPages().map((page) => {
+            const size = page.getSize();
+            const rot = page.getRotation().angle;
+            return {
+              widthPt: size.width,
+              heightPt: size.height,
+              rotationDeg: rot,
+            };
+          });
+          nextInspection = inspectPdfPages(pageDims);
         } catch {
           setFileError(
             "This PDF is password-protected or corrupt. Please unlock it and re-upload."
@@ -221,13 +343,28 @@ export function UploadConfigScreen({
           return;
         }
         try {
-          thumb = await renderPdfPageToDataUrl(buffer, 1, 220);
+          thumb = await renderPdfPageToDataUrl(buffer, 1, 480);
         } catch {
           thumb = null;
         }
       } else {
         try {
           thumb = await readFileAsDataUrl(file);
+          if (thumb) {
+            const imgOrientation = await probeImageOrientation(thumb);
+            nextInspection = {
+              pageCount: 1,
+              widthMm: imgOrientation === "landscape" ? 297 : 210,
+              heightMm: imgOrientation === "landscape" ? 210 : 297,
+              paperCategory: "Image",
+              detectedOrientation: imgOrientation,
+              mixedOrientations: false,
+              mixedSizes: false,
+              recommendedScaleMode: "fit",
+              overflowsA4PrintableArea: false,
+              summaryText: `Image (${imgOrientation === "landscape" ? "Landscape" : "Portrait"}) — scaled cleanly to A4`,
+            };
+          }
         } catch {
           thumb = null;
         }
@@ -240,8 +377,18 @@ export function UploadConfigScreen({
       setSourcePageCount(pages);
       setThumbnailDataUrl(thumb);
       setPdfBuffer(bufferCopy);
-      setRangeMode("all");
+      setInspection(nextInspection);
+      setPageSelectionMode("all");
       setCustomRange(pages > 1 ? `1-${Math.min(pages, 3)}` : "1");
+      setActivePreviewSourcePage(1);
+
+      // Auto-select detected orientation + matching duplex edge + safe Fit default
+      if (nextInspection) {
+        const nextOrient = nextInspection.detectedOrientation;
+        setOrientation(nextOrient);
+        setScaleMode("fit");
+        setDuplexEdge(recommendedDuplexEdge(nextOrient, sides));
+      }
     } finally {
       setInspecting(false);
     }
@@ -251,27 +398,93 @@ export function UploadConfigScreen({
     setColorMode(nextMode);
     if (nextMode === "color") {
       setSides("single");
+      setDuplexEdge("long");
     }
+  }
+
+  function handleOrientationChange(nextOrientation: OrientationMode) {
+    setOrientation(nextOrientation);
+    setDuplexEdge(recommendedDuplexEdge(nextOrientation, sides));
+  }
+
+  function handleSidesChange(nextSides: SidesMode) {
+    setSides(nextSides);
+    setDuplexEdge(recommendedDuplexEdge(orientation, nextSides));
+  }
+
+  function handleApplyPreset(
+    preset: "everyday" | "presentation" | "handout" | "exact"
+  ) {
+    if (preset === "everyday") {
+      setColorMode("bw");
+      setSides("double");
+      setPagesPerSheet(1);
+      setMargins("default");
+      setScaleMode("fit");
+      setScalePercent(100);
+      setDuplexEdge(recommendedDuplexEdge(orientation, "double"));
+    } else if (preset === "exact") {
+      setPagesPerSheet(1);
+      setScaleMode("actual");
+      setMargins("default");
+      setScalePercent(100);
+    } else if (preset === "presentation") {
+      setOrientation("landscape");
+      setPagesPerSheet(2);
+      setScaleMode("fit");
+      setMargins("minimum");
+      setDuplexEdge(recommendedDuplexEdge("landscape", sides));
+    } else if (preset === "handout") {
+      setColorMode("bw");
+      setSides("double");
+      setPagesPerSheet(4);
+      setScaleMode("fit");
+      setMargins("minimum");
+      setDuplexEdge(recommendedDuplexEdge(orientation, "double"));
+    }
+  }
+
+  function handleApplyAdvisorRecommendation() {
+    if (!inspection) return;
+    const nextOrient = inspection.detectedOrientation;
+    setOrientation(nextOrient);
+    if (inspection.paperCategory !== "A4") {
+      setScaleMode("fit");
+    }
+    setDuplexEdge(recommendedDuplexEdge(nextOrient, sides));
   }
 
   async function handleContinue() {
     if (!hasFile || !rangeCheck.ok) return;
 
+    const draftCommon = {
+      colorMode,
+      sides: routing.effectiveSides,
+      orientation,
+      pagesPerSheet,
+      margins,
+      scaleMode,
+      scalePercent: scaleMode === "custom" ? scalePercent : 100,
+      duplexEdge: routing.effectiveSides === "double" ? duplexEdge : "long",
+      collate,
+      reverseOrder,
+      detectedPaperSize: inspection?.summaryText ?? null,
+      sheetCount: layoutSummary.physicalSheets,
+      copies,
+      pageRangeInput: effectiveRangeInput,
+      selectedPageCount: rangeCheck.count,
+      normalizedRange: rangeCheck.normalized,
+      totalPrintPages: routing.totalPrintPages,
+      requiresApproval: routing.requiresApproval,
+      targetPrinter: routing.targetPrinter,
+      queueIfOffline,
+      thumbnailDataUrl,
+    } as const;
+
     if (existingDraft && !selectedFile) {
       onContinue({
         ...existingDraft,
-        colorMode,
-        sides: routing.effectiveSides,
-        orientation,
-        copies,
-        pageRangeInput: rangeMode === "all" ? "all" : customRange,
-        selectedPageCount: rangeCheck.count,
-        normalizedRange: rangeCheck.normalized,
-        totalPrintPages: routing.totalPrintPages,
-        requiresApproval: routing.requiresApproval,
-        targetPrinter: routing.targetPrinter,
-        queueIfOffline,
-        thumbnailDataUrl,
+        ...draftCommon,
       });
       return;
     }
@@ -313,18 +526,7 @@ export function UploadConfigScreen({
         fileMime,
         fileSizeBytes,
         sourcePageCount,
-        colorMode,
-        sides: routing.effectiveSides,
-        orientation,
-        copies,
-        pageRangeInput: rangeMode === "all" ? "all" : customRange,
-        selectedPageCount: rangeCheck.count,
-        normalizedRange: rangeCheck.normalized,
-        totalPrintPages: routing.totalPrintPages,
-        requiresApproval: routing.requiresApproval,
-        targetPrinter: routing.targetPrinter,
-        queueIfOffline,
-        thumbnailDataUrl,
+        ...draftCommon,
       };
       setExistingDraft(nextDraft);
       setSelectedFile(null);
@@ -349,10 +551,14 @@ export function UploadConfigScreen({
   const epsonQueueCount = systemStatus?.epsonQueueCount ?? 0;
 
   return (
-    <div className="min-h-[100dvh] flex flex-col max-w-md mx-auto bg-[#F5F5F5]">
-      {/* Branded Apply Wizz Header */}
+    <div
+      className={`min-h-[100dvh] flex flex-col mx-auto bg-[#F5F5F5] transition-all ${
+        hasFile ? "max-w-5xl" : "max-w-lg"
+      }`}
+    >
+      {/* Branded ApplyWizz Snap Header */}
       <header className="sticky top-0 z-20 bg-[#0B1D33] text-white px-4 py-3 flex items-center justify-between gap-2 shadow-xs">
-        <ApplyWizzLogo dark subtitle="PRINT" />
+        <ApplyWizzLogo dark subtitle="SNAP" />
 
         <div className="flex items-center gap-2 shrink-0">
           <Link
@@ -368,7 +574,7 @@ export function UploadConfigScreen({
 
       {/* Scrollable Body */}
       <main className="flex-1 px-4 py-4 space-y-4">
-        {/* Immediate Printer Status at Scan Point */}
+        {/* Immediate Printer Status */}
         {!systemStatus ? (
           <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 text-xs text-[#475569]">
             Checking office printers on ITS-WIFI...
@@ -408,7 +614,7 @@ export function UploadConfigScreen({
           <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-semibold text-[#1E1E1E]">
               <span className="w-2.5 h-2.5 rounded-full bg-[#29FE29] ring-2 ring-[#29FE29]/30" />
-              Printers Ready on ITS-WIFI
+              Printers Ready on ITS-WIFI • A4 Tray Loaded
             </div>
             {(hpQueueCount > 0 || epsonQueueCount > 0) && (
               <StatusBadge tone="primary">
@@ -419,306 +625,184 @@ export function UploadConfigScreen({
           </div>
         )}
 
-        {/* File Picker / Preview */}
-        <section aria-label="Document upload">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,image/jpeg,image/png,image/webp"
-            className="hidden"
-            onChange={(e) => {
-              void handleFileSelect(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
+        {/* Hidden File Input */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            void handleFileSelect(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
 
-          {!hasFile ? (
+        {!hasFile ? (
+          <section aria-label="Document upload" className="space-y-3">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="w-full rounded-2xl border-2 border-dashed border-[#2C76FF]/40 bg-white p-6 text-center hover:border-[#2C76FF] hover:bg-[#EFFBFF]/40 transition cursor-pointer"
+              className="w-full rounded-2xl border-2 border-dashed border-[#2C76FF]/40 bg-white p-8 text-center hover:border-[#2C76FF] hover:bg-[#EFFBFF]/40 transition cursor-pointer"
             >
-              <div className="mx-auto w-12 h-12 rounded-2xl bg-[#EFFBFF] text-[#2C76FF] flex items-center justify-center mb-2.5">
-                <Upload className="w-5 h-5" />
+              <div className="mx-auto w-14 h-14 rounded-2xl bg-[#EFFBFF] text-[#2C76FF] flex items-center justify-center mb-3">
+                <Upload className="w-6 h-6" />
               </div>
-              <div className="text-sm font-bold text-[#1E1E1E]">
+              <div className="text-base font-bold text-[#1E1E1E]">
                 {inspecting
-                  ? "Inspecting document..."
+                  ? "Inspecting page size & orientation..."
                   : "Tap to upload PDF or Image"}
               </div>
               <div className="text-xs text-[#64748B] mt-1">
-                PDF, JPG, PNG, WEBP • Max {MAX_FILE_MB} MB
+                PDF, JPG, PNG, WEBP • Max {MAX_FILE_MB} MB • Auto-detects A4,
+                Letter, Portrait &amp; Landscape
               </div>
             </button>
-          ) : (
-            <Card className="p-3.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(true)}
-                  title="Tap to preview document"
-                  className="relative w-12 h-16 rounded-xl border border-[#CBD5E1] bg-white overflow-hidden flex items-center justify-center shrink-0 shadow-xs cursor-pointer"
-                >
-                  {thumbnailDataUrl ? (
-                    <>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={thumbnailDataUrl}
-                        alt={`${fileName} preview`}
-                        className={`w-full h-full object-cover transition ${
-                          colorMode === "bw" ? "grayscale" : ""
-                        }`}
-                      />
-                      <span className="absolute bottom-0 inset-x-0 bg-[#0B1D33]/85 text-white text-[9px] font-bold text-center py-0.5">
-                        PREVIEW
-                      </span>
-                    </>
-                  ) : fileMime === "application/pdf" ? (
-                    <FileText className="w-5 h-5 text-[#2C76FF]" />
-                  ) : (
-                    <ImageIcon className="w-5 h-5 text-[#2C76FF]" />
-                  )}
-                </button>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold truncate text-[#1E1E1E]">
-                    {fileName}
+
+            {fileError && (
+              <p className="text-xs font-semibold text-[#B91C1C] bg-[#FF5C5C]/15 border border-[#FF5C5C]/40 px-3 py-2 rounded-xl">
+                {fileError}
+              </p>
+            )}
+          </section>
+        ) : (
+          /* Chrome / Windows Ctrl+P Split Dialog Layout */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Pane: File Strip + Live A4 Paper Canvas */}
+            <div className="lg:col-span-7 lg:sticky lg:top-16 space-y-3">
+              <Card className="p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#EFFBFF] text-[#2C76FF] flex items-center justify-center shrink-0">
+                    {fileMime === "application/pdf" ? (
+                      <FileText className="w-5 h-5" />
+                    ) : (
+                      <ImageIcon className="w-5 h-5" />
+                    )}
                   </div>
-                  <div className="text-xs text-[#64748B]">
-                    {sourcePageCount} {sourcePageCount === 1 ? "page" : "pages"}{" "}
-                    • {(fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate text-[#1E1E1E]">
+                      {fileName}
+                    </div>
+                    <div className="text-xs text-[#64748B]">
+                      {sourcePageCount}{" "}
+                      {sourcePageCount === 1 ? "page" : "pages"} •{" "}
+                      {(fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
+                      {inspection ? ` • ${inspection.paperCategory}` : ""}
+                    </div>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => setPreviewOpen(true)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2C76FF] mt-0.5 cursor-pointer"
+                    className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-full bg-[#F8FAFC] hover:bg-[#EFFBFF] border border-[#E2E8F0] text-xs font-bold text-[#1E1E1E] cursor-pointer"
                   >
-                    <Eye className="w-3 h-3" />
-                    Tap to preview pages
+                    <Eye className="w-3.5 h-3.5 text-[#2C76FF]" />
+                    Inspect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[34px] px-3 text-xs font-bold text-[#2C76FF] cursor-pointer rounded-full hover:bg-[#EFFBFF]"
+                  >
+                    Change
                   </button>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="min-h-[36px] px-3 text-xs font-bold text-[#2C76FF] shrink-0 cursor-pointer rounded-full hover:bg-[#EFFBFF]"
-              >
-                Change
-              </button>
-            </Card>
-          )}
+              </Card>
 
-          {fileError && (
-            <p className="mt-2 text-xs font-semibold text-[#B91C1C] bg-[#FF5C5C]/15 border border-[#FF5C5C]/40 px-3 py-2 rounded-xl">
-              {fileError}
-            </p>
-          )}
-        </section>
-
-        {/* Print Mode */}
-        <section className="space-y-2">
-          <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-            Print Mode
-          </h2>
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => handleColorChange("bw")}
-              className={`relative text-left p-3.5 rounded-2xl border transition cursor-pointer min-h-[104px] ${
-                colorMode === "bw"
-                  ? "border-2 border-[#2C76FF] bg-[#EFFBFF]"
-                  : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
-              }`}
-            >
-              {colorMode === "bw" && (
-                <span className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-[#2C76FF] text-white flex items-center justify-center">
-                  <Check className="w-3 h-3" />
-                </span>
-              )}
-              <Droplet className="w-5 h-5 text-[#1E1E1E] mb-2" />
-              <div className="text-sm font-bold text-[#1E1E1E]">
-                Black &amp; White
-              </div>
-              <div className="text-xs text-[#64748B] mt-0.5">
-                HP M208dw •{" "}
-                <span
-                  className={
-                    hpOnline
-                      ? "text-[#15803D] font-semibold"
-                      : "text-[#FF5C5C] font-semibold"
-                  }
-                >
-                  {hpOnline ? "Ready" : "OFF"}
-                </span>
-              </div>
-              {hpQueueCount > 0 && (
-                <div className="mt-1.5 text-[11px] font-semibold text-[#2C76FF]">
-                  {hpQueueCount} {hpQueueCount === 1 ? "job" : "jobs"} ahead
-                </div>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleColorChange("color")}
-              className={`relative text-left p-3.5 rounded-2xl border transition cursor-pointer min-h-[104px] ${
-                colorMode === "color"
-                  ? "border-2 border-[#2C76FF] bg-[#EFFBFF]"
-                  : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
-              }`}
-            >
-              {colorMode === "color" && (
-                <span className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-[#2C76FF] text-white flex items-center justify-center">
-                  <Check className="w-3 h-3" />
-                </span>
-              )}
-              <Droplet className="w-5 h-5 text-[#2C76FF] mb-2" />
-              <div className="text-sm font-bold text-[#1E1E1E]">Color</div>
-              <div className="text-xs text-[#64748B] mt-0.5">
-                Epson L8050 •{" "}
-                <span
-                  className={
-                    epsonOnline
-                      ? "text-[#15803D] font-semibold"
-                      : "text-[#FF5C5C] font-semibold"
-                  }
-                >
-                  {epsonOnline ? "Ready" : "OFF"}
-                </span>
-              </div>
-              {epsonQueueCount > 0 && (
-                <div className="mt-1.5 text-[11px] font-semibold text-[#2C76FF]">
-                  {epsonQueueCount} {epsonQueueCount === 1 ? "job" : "jobs"} ahead
-                </div>
-              )}
-            </button>
-          </div>
-
-          {routing.usedFallback && (
-            <p className="text-xs font-medium text-[#1E1E1E] bg-[#FFDE59]/45 border border-[#FFDE59] px-3 py-2 rounded-xl">
-              HP M208dw is offline — Admin fallback will print single-sided
-              B&amp;W on Epson L8050.
-            </p>
-          )}
-        </section>
-
-        {/* Print Options */}
-        <section className="space-y-2">
-          <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-            Print Options
-          </h2>
-
-          <Card className="p-0 divide-y divide-[#E2E8F0]">
-            {/* Sides */}
-            <div className="p-3.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">Sides</span>
-                <SegmentedToggle
-                  value={sidesLockedToSingle ? "single" : sides}
-                  onChange={setSides}
-                  disabled={sidesLockedToSingle}
-                  options={[
-                    { value: "single", label: "Single" },
-                    { value: "double", label: "Double-sided" },
-                  ]}
-                />
-              </div>
-              {sidesLockedToSingle && (
-                <p className="text-xs text-[#64748B]">
-                  Note: Epson EcoTank L8050 has no automatic double-sided (duplex)
-                  hardware, so Color prints single-sided only (prevents manual-flip
-                  popups). Switch to Black &amp; White (HP M208dw) for double-sided.
+              {fileError && (
+                <p className="text-xs font-semibold text-[#B91C1C] bg-[#FF5C5C]/15 border border-[#FF5C5C]/40 px-3 py-2 rounded-xl">
+                  {fileError}
                 </p>
               )}
-            </div>
 
-            {/* Orientation */}
-            <div className="p-3.5 flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold">Orientation</span>
-              <SegmentedToggle
-                value={orientation}
-                onChange={setOrientation}
-                options={[
-                  { value: "portrait", label: "Portrait" },
-                  { value: "landscape", label: "Landscape" },
-                ]}
+              <PrintPreviewPane
+                fileName={fileName}
+                fileMime={fileMime}
+                sourcePageCount={sourcePageCount}
+                includedPages={
+                  rangeCheck.ok && "pages" in rangeCheck ? rangeCheck.pages : []
+                }
+                pdfBuffer={pdfBuffer}
+                fallbackThumbnail={thumbnailDataUrl}
+                inspection={inspection}
+                targetPrinter={routing.targetPrinter}
+                colorMode={colorMode}
+                orientation={orientation}
+                sides={routing.effectiveSides}
+                duplexEdge={duplexEdge}
+                pagesPerSheet={pagesPerSheet}
+                margins={margins}
+                scaleMode={scaleMode}
+                scalePercent={scalePercent}
+                reverseOrder={reverseOrder}
+                activePreviewSourcePage={activePreviewSourcePage}
+                onActiveSourcePageChange={setActivePreviewSourcePage}
+                onOpenFullPreview={() => setPreviewOpen(true)}
               />
             </div>
 
-            {/* Copies */}
-            <div className="p-3.5 flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold">Copies</span>
-              <div className="inline-flex items-center gap-2">
-                <button
-                  type="button"
-                  aria-label="Decrease copies"
-                  onClick={() => setCopies((c) => Math.max(1, c - 1))}
-                  className="w-11 h-11 rounded-full border border-[#E2E8F0] bg-[#F5F5F5] flex items-center justify-center cursor-pointer active:scale-95"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <span className="w-8 text-center text-sm font-bold tabular-nums">
-                  {copies}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Increase copies"
-                  onClick={() => setCopies((c) => Math.min(MAX_COPIES, c + 1))}
-                  className="w-11 h-11 rounded-full border border-[#E2E8F0] bg-[#F5F5F5] flex items-center justify-center cursor-pointer active:scale-95"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+            {/* Right Pane: Windows Print Controls + Advanced Settings */}
+            <div className="lg:col-span-5 space-y-3.5">
+              <PrintSettingsPanel
+                fileMime={fileMime}
+                sourcePageCount={sourcePageCount}
+                inspection={inspection}
+                targetPrinter={routing.targetPrinter}
+                colorMode={colorMode}
+                onColorChange={handleColorChange}
+                sides={sides}
+                onSidesChange={handleSidesChange}
+                duplexEdge={duplexEdge}
+                onDuplexEdgeChange={setDuplexEdge}
+                orientation={orientation}
+                onOrientationChange={handleOrientationChange}
+                copies={copies}
+                onCopiesChange={setCopies}
+                collate={collate}
+                onCollateChange={setCollate}
+                pageSelectionMode={pageSelectionMode}
+                onPageSelectionModeChange={setPageSelectionMode}
+                customRange={customRange}
+                onCustomRangeChange={setCustomRange}
+                rangeError={"error" in rangeCheck ? rangeCheck.error : undefined}
+                rangeOk={rangeCheck.ok}
+                activePreviewSourcePage={activePreviewSourcePage}
+                maxCopies={MAX_COPIES}
+                hpOnline={hpOnline}
+                epsonOnline={epsonOnline}
+                agentOnline={agentOnline}
+                hasSystemStatus={Boolean(systemStatus)}
+                sidesLockedToSingle={sidesLockedToSingle}
+                advancedOpen={advancedOpen}
+                onToggleAdvanced={() => setAdvancedOpen((prev) => !prev)}
+                pagesPerSheet={pagesPerSheet}
+                onPagesPerSheetChange={setPagesPerSheet}
+                margins={margins}
+                onMarginsChange={setMargins}
+                scaleMode={scaleMode}
+                onScaleModeChange={setScaleMode}
+                scalePercent={scalePercent}
+                onScalePercentChange={setScalePercent}
+                reverseOrder={reverseOrder}
+                onReverseOrderChange={setReverseOrder}
+                onApplyPreset={handleApplyPreset}
+                onApplyAdvisorRecommendation={handleApplyAdvisorRecommendation}
+                physicalSheets={layoutSummary.physicalSheets}
+                paperSavedSheets={layoutSummary.paperSavedSheets}
+              />
 
-            {/* Page Range */}
-            <div className="p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">Page Range</span>
-                <SegmentedToggle
-                  value={rangeMode}
-                  onChange={setRangeMode}
-                  options={[
-                    {
-                      value: "all",
-                      label: sourcePageCount
-                        ? `All (1–${sourcePageCount})`
-                        : "All",
-                    },
-                    { value: "custom", label: "Custom" },
-                  ]}
-                />
-              </div>
-
-              {rangeMode === "custom" && (
-                <div>
-                  <input
-                    type="text"
-                    value={customRange}
-                    onChange={(e) => setCustomRange(e.target.value)}
-                    placeholder="e.g. 1-3, 5"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] text-base focus:outline-none focus:border-[#2C76FF]"
-                  />
-                  {hasFile && !rangeCheck.ok && (
-                    <p className="text-xs text-[#B91C1C] mt-1 font-medium">
-                      {"error" in rangeCheck
-                        ? rangeCheck.error
-                        : "Invalid range"}
-                    </p>
-                  )}
+              {/* > 10 Pages Admin Approval Notice */}
+              {rangeCheck.ok && routing.requiresApproval && (
+                <div className="rounded-2xl bg-[#FFDE59]/40 border border-[#FFDE59] p-3.5 flex items-start gap-2.5 text-xs text-[#1E1E1E]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Admin approval required:</strong> Total output is{" "}
+                    <strong>{routing.totalPrintPages} pages</strong> (&gt;{" "}
+                    {threshold} pages). It will print once approved by Admin.
+                  </div>
                 </div>
               )}
-            </div>
-          </Card>
-        </section>
-
-        {/* > 10 Pages Admin Approval Notice */}
-        {hasFile && rangeCheck.ok && routing.requiresApproval && (
-          <div className="rounded-2xl bg-[#FFDE59]/40 border border-[#FFDE59] p-3.5 flex items-start gap-2.5 text-xs text-[#1E1E1E]">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div>
-              <strong>Admin approval required:</strong> Total output is{" "}
-              <strong>{routing.totalPrintPages} pages</strong> (&gt; {threshold}{" "}
-              pages). It will print once approved by Admin.
             </div>
           </div>
         )}
@@ -736,7 +820,9 @@ export function UploadConfigScreen({
             ? "Uploading Document..."
             : targetPrinterOffline && !queueIfOffline
               ? "Printer Off — Enable Queue Above"
-              : "Continue →"}
+              : hasFile && rangeCheck.ok
+                ? `Continue (${layoutSummary.physicalSheets} A4 ${layoutSummary.physicalSheets === 1 ? "sheet" : "sheets"}) →`
+                : "Continue →"}
         </Button>
       </footer>
 
@@ -747,6 +833,9 @@ export function UploadConfigScreen({
           fileMime={fileMime}
           totalPages={sourcePageCount}
           colorMode={colorMode}
+          orientation={orientation}
+          sides={routing.effectiveSides}
+          copies={copies}
           includedPages={
             rangeCheck.ok && "pages" in rangeCheck ? rangeCheck.pages : []
           }

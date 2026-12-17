@@ -2,8 +2,9 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { requireEnv } from "@/lib/env";
+import { getRoleCapabilities } from "@/lib/permissions";
 import { findActiveEmployee } from "@/lib/sheets";
-import type { EmployeeSessionInfo } from "@/types/print";
+import type { EmployeeRole, EmployeeSessionInfo } from "@/types/print";
 
 export const EMP_COOKIE_NAME = "aw_emp_session";
 export const ADMIN_COOKIE_NAME = "aw_admin_session";
@@ -61,6 +62,12 @@ export const ANONYMOUS_EMPLOYEE_SESSION: EmployeeSessionInfo = {
   email: null,
   name: null,
   employeeId: null,
+  role: "user",
+  designation: null,
+  shift: null,
+  unlimitedPrinting: false,
+  canAccessAdmin: false,
+  canAccessOperator: false,
 };
 
 /**
@@ -80,12 +87,20 @@ export async function resolveEmployeeSession(): Promise<{
     return { session: ANONYMOUS_EMPLOYEE_SESSION, shouldClearCookie: true };
   }
 
+  const caps = getRoleCapabilities(emp.role);
+
   return {
     session: {
       authenticated: true,
       email: emp.email,
       name: emp.name,
       employeeId: emp.employeeId,
+      role: emp.role,
+      designation: emp.designation,
+      shift: emp.shift,
+      unlimitedPrinting: caps.unlimitedPrinting,
+      canAccessAdmin: caps.canAccessAdmin,
+      canAccessOperator: caps.canSubmitChecklist,
     },
     shouldClearCookie: false,
   };
@@ -99,16 +114,49 @@ export async function signAdminCookie(): Promise<string> {
     .sign(getJwtKey());
 }
 
-export async function isAdminAuthenticated(): Promise<boolean> {
+export interface VerifiedActor {
+  email: string;
+  name: string;
+  role: EmployeeRole;
+}
+
+export async function resolveAdminActor(): Promise<VerifiedActor | null> {
+  const empEmail = await readEmployeeCookieEmail();
+  if (empEmail) {
+    const emp = await findActiveEmployee(empEmail);
+    if (emp && getRoleCapabilities(emp.role).canAccessAdmin) {
+      return { email: emp.email, name: emp.name, role: emp.role };
+    }
+  }
+
   try {
     const store = await cookies();
     const token = store.get(ADMIN_COOKIE_NAME)?.value;
-    if (!token) return false;
+    if (!token) return null;
     const { payload } = await jwtVerify(token, getJwtKey());
-    return payload.role === "admin";
+    if (payload.role === "admin") {
+      return {
+        email: "admin@applywizz.ai",
+        name: "ApplyWizz Admin",
+        role: "super_admin",
+      };
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function resolveOperatorActor(): Promise<VerifiedActor | null> {
+  const empEmail = await readEmployeeCookieEmail();
+  if (!empEmail) return null;
+  const emp = await findActiveEmployee(empEmail);
+  if (!emp || !getRoleCapabilities(emp.role).canSubmitChecklist) return null;
+  return { email: emp.email, name: emp.name, role: emp.role };
+}
+
+export async function isAdminAuthenticated(): Promise<boolean> {
+  return Boolean(await resolveAdminActor());
 }
 
 export function verifyBearerSecret(req: Request, envName: string): boolean {

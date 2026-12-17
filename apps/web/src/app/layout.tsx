@@ -19,9 +19,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Apply Wizz Print — QR Office Printing",
+  title: "ApplyWizz Snap — Scan. Print. Collect.",
   description:
-    "Scan QR, upload PDF or image, verify your @applywizz.ai email, track live queue ETA, and collect your print automatically.",
+    "ApplyWizz Snap: Scan QR, upload PDF or image, verify your @applywizz.ai email, track live queue ETA, and collect your print automatically.",
 };
 
 export const viewport: Viewport = {

@@ -129,10 +129,31 @@ def process_one_job(cfg: AgentConfig) -> bool:
         raw_path.write_bytes(dl.content)
 
         orientation = job.get("orientation", "portrait")
-        selected_pages = prepare_printable_pdf(
-            raw_path, job["fileMime"], job["pageRange"], ready_pdf, orientation
+        pages_per_sheet = int(job.get("pagesPerSheet", 1) or 1)
+        margins = str(job.get("margins", "default") or "default")
+        scale_mode = str(job.get("scaleMode", "fit") or "fit")
+        scale_percent = int(job.get("scalePercent", 100) or 100)
+        duplex_edge = str(job.get("duplexEdge", "long") or "long")
+        collate = bool(job.get("collate", True))
+        reverse_order = bool(job.get("reverseOrder", False))
+        copies = int(job["copies"])
+
+        sheet_sides_per_copy, pre_imposed = prepare_printable_pdf(
+            raw_path,
+            job["fileMime"],
+            job["pageRange"],
+            ready_pdf,
+            orientation=orientation,
+            pages_per_sheet=pages_per_sheet,
+            margins=margins,
+            scale_mode=scale_mode,
+            scale_percent=scale_percent,
+            reverse_order=reverse_order,
+            copies=copies,
+            collate=collate,
         )
-        expected_total = selected_pages * int(job["copies"])
+        effective_copies = 1 if (not collate and copies > 1) else copies
+        expected_total = sheet_sides_per_copy * copies
 
         result = dispatch_print_job(
             cfg=cfg,
@@ -140,9 +161,12 @@ def process_one_job(cfg: AgentConfig) -> bool:
             target_printer=job["targetPrinter"],
             color_mode=job["colorMode"],
             sides=job["sides"],
-            copies=int(job["copies"]),
+            copies=effective_copies,
             expected_pages=expected_total,
             orientation=orientation,
+            scale_mode=scale_mode,
+            duplex_edge=duplex_edge,
+            pre_imposed=pre_imposed,
         )
 
         requests.post(

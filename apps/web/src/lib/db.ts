@@ -19,15 +19,21 @@ import {
   getSupabaseAdmin,
 } from "@/lib/supabase";
 import type {
+  AdminAuditLogRecord,
   ColorMode,
+  EmployeeRole,
   JobStatus,
   OrientationMode,
   PrinterHealth,
   PrinterId,
+  PrinterIssueRecord,
   PrintJobRecord,
   QueueStats,
+  ShiftChecklistRecord,
+  ShiftName,
   SidesMode,
 } from "@/types/print";
+import type { CostRates } from "@/lib/print-cost";
 
 export function isLocalMode(): boolean {
   if (process.env.LOCAL_MODE === "true") return true;
@@ -224,8 +230,19 @@ export interface SubmitDraftUpdate {
   colorMode: ColorMode;
   sides: SidesMode;
   orientation: OrientationMode;
+  pagesPerSheet: 1 | 2 | 4;
+  margins: "default" | "minimum" | "none";
+  scaleMode: "fit" | "shrink" | "actual" | "custom";
+  scalePercent: number;
+  duplexEdge: "long" | "short";
+  collate: boolean;
+  reverseOrder: boolean;
+  detectedPaperSize?: string | null;
   targetPrinter: PrinterId;
   requiresApproval: boolean;
+  requestReason?: string | null;
+  sheetCount?: number | null;
+  estimatedCostPaise?: number | null;
   status: "pending_approval" | "queued";
   expiresAt: string;
 }
@@ -240,8 +257,11 @@ export async function submitDraftToJob(
         `update print_jobs
          set idempotency_key = ?, employee_email = ?, employee_id = ?, employee_name = ?,
              source_page_count = ?, page_range = ?, selected_page_count = ?, copies = ?,
-             total_print_pages = ?, color_mode = ?, sides = ?, orientation = ?, target_printer = ?,
-             requires_approval = ?, status = ?, expires_at = ?
+             total_print_pages = ?, color_mode = ?, sides = ?, orientation = ?,
+             pages_per_sheet = ?, margins = ?, scale_mode = ?, scale_percent = ?,
+             duplex_edge = ?, collate_copies = ?, reverse_order = ?, detected_paper_size = ?,
+             target_printer = ?, requires_approval = ?, request_reason = ?, sheet_count = ?,
+             estimated_cost_paise = ?, status = ?, expires_at = ?
          where id = ? and status = 'draft'
          returning *`
       )
@@ -258,8 +278,19 @@ export async function submitDraftToJob(
         u.colorMode,
         u.sides,
         u.orientation,
+        u.pagesPerSheet,
+        u.margins,
+        u.scaleMode,
+        u.scalePercent,
+        u.duplexEdge,
+        u.collate ? 1 : 0,
+        u.reverseOrder ? 1 : 0,
+        u.detectedPaperSize ?? null,
         u.targetPrinter,
         u.requiresApproval ? 1 : 0,
+        u.requestReason ?? null,
+        u.sheetCount ?? null,
+        u.estimatedCostPaise ?? null,
         u.status,
         u.expiresAt,
         u.id
@@ -284,8 +315,19 @@ export async function submitDraftToJob(
       color_mode: u.colorMode,
       sides: u.sides,
       orientation: u.orientation,
+      pages_per_sheet: u.pagesPerSheet,
+      margins: u.margins,
+      scale_mode: u.scaleMode,
+      scale_percent: u.scalePercent,
+      duplex_edge: u.duplexEdge,
+      collate_copies: u.collate,
+      reverse_order: u.reverseOrder,
+      detected_paper_size: u.detectedPaperSize ?? null,
       target_printer: u.targetPrinter,
       requires_approval: u.requiresApproval,
+      request_reason: u.requestReason ?? null,
+      sheet_count: u.sheetCount ?? null,
+      estimated_cost_paise: u.estimatedCostPaise ?? null,
       status: u.status,
       expires_at: u.expiresAt,
     })
@@ -488,7 +530,10 @@ export async function getAdminDashboardLists() {
   };
 }
 
-export async function approvePendingJob(id: string): Promise<PrintJobRecord | null> {
+export async function approvePendingJob(
+  id: string,
+  actorEmail = "admin@applywizz.ai"
+): Promise<PrintJobRecord | null> {
   const approvedAt = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 120 * 60_000).toISOString();
 
@@ -497,11 +542,20 @@ export async function approvePendingJob(id: string): Promise<PrintJobRecord | nu
     const row = db
       .prepare(
         `update print_jobs
-         set status = 'queued', approved_by = 'admin', approved_at = ?, expires_at = ?
-         where id = ? and status = 'pending_approval'
+         set status = 'queued', approved_by = ?, approved_at = ?,
+             decision_by = ?, decision_at = ?, decision_type = 'approved', expires_at = ?
+         where id = ? and status = 'pending_approval' and expires_at > ?
          returning *`
       )
-      .get(approvedAt, expiresAt, id) as Record<string, unknown> | undefined;
+      .get(
+        actorEmail,
+        approvedAt,
+        actorEmail,
+        approvedAt,
+        expiresAt,
+        id,
+        approvedAt
+      ) as Record<string, unknown> | undefined;
     return row ? mapSqliteJob(row) : null;
   }
 
@@ -510,12 +564,16 @@ export async function approvePendingJob(id: string): Promise<PrintJobRecord | nu
     .from("print_jobs")
     .update({
       status: "queued",
-      approved_by: "admin",
+      approved_by: actorEmail,
       approved_at: approvedAt,
+      decision_by: actorEmail,
+      decision_at: approvedAt,
+      decision_type: "approved",
       expires_at: expiresAt,
     })
     .eq("id", id)
     .eq("status", "pending_approval")
+    .gt("expires_at", approvedAt)
     .select("*")
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -524,17 +582,9 @@ export async function approvePendingJob(id: string): Promise<PrintJobRecord | nu
 
 export async function rejectPendingOrQueuedJob(
   id: string,
-  reason: string
+  reason: string,
+  actorEmail = "admin@applywizz.ai"
 ): Promise<PrintJobRecord | null> {
-  const existing = await findJobById(id);
-  if (
-    !existing ||
-    (existing.status !== "pending_approval" && existing.status !== "queued")
-  ) {
-    return null;
-  }
-
-  await removeStoredObject(existing.storage_path);
   const completedAt = new Date().toISOString();
 
   if (isLocalMode()) {
@@ -542,13 +592,23 @@ export async function rejectPendingOrQueuedJob(
     const row = db
       .prepare(
         `update print_jobs
-         set status = 'rejected', storage_path = null, approved_by = 'admin',
+         set status = 'rejected', approved_by = ?,
+             decision_by = ?, decision_at = ?, decision_type = 'rejected',
              rejection_reason = ?, completed_at = ?
-         where id = ?
+         where id = ? and status in ('pending_approval', 'queued')
          returning *`
       )
-      .get(reason, completedAt, id) as Record<string, unknown> | undefined;
-    return row ? mapSqliteJob(row) : null;
+      .get(actorEmail, actorEmail, completedAt, reason, completedAt, id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    const job = mapSqliteJob(row);
+    if (job.storage_path) {
+      await removeStoredObject(job.storage_path);
+      db.prepare(`update print_jobs set storage_path = null where id = ?`).run(id);
+      job.storage_path = null;
+    }
+    return job;
   }
 
   const supabase = getSupabaseAdmin();
@@ -556,16 +616,31 @@ export async function rejectPendingOrQueuedJob(
     .from("print_jobs")
     .update({
       status: "rejected",
-      storage_path: null,
-      approved_by: "admin",
+      approved_by: actorEmail,
+      decision_by: actorEmail,
+      decision_at: completedAt,
+      decision_type: "rejected",
       rejection_reason: reason,
       completed_at: completedAt,
     })
     .eq("id", id)
+    .in("status", ["pending_approval", "queued"])
     .select("*")
-    .single();
-  if (error || !data) throw new Error(error?.message || "Failed to reject job");
-  return data as PrintJobRecord;
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const rejected = data as PrintJobRecord;
+  if (rejected.storage_path) {
+    const deleted = await deleteStorageObject(rejected.storage_path);
+    if (deleted) {
+      await supabase
+        .from("print_jobs")
+        .update({ storage_path: null })
+        .eq("id", id);
+      rejected.storage_path = null;
+    }
+  }
+  return rejected;
 }
 
 export async function claimNextQueuedJob(
@@ -576,15 +651,16 @@ export async function claimNextQueuedJob(
   if (isLocalMode()) {
     const db = getLocalSqlite();
     const placeholders = onlinePrinters.map(() => "?").join(", ");
+    const nowIso = new Date().toISOString();
     db.exec("BEGIN IMMEDIATE");
     try {
       const candidate = db
         .prepare(
           `select id from print_jobs
-           where status = 'queued' and target_printer in (${placeholders})
+           where status = 'queued' and expires_at > ? and target_printer in (${placeholders})
            order by created_at asc limit 1`
         )
-        .get(...onlinePrinters) as { id: string } | undefined;
+        .get(nowIso, ...onlinePrinters) as { id: string } | undefined;
       if (!candidate) {
         db.exec("COMMIT");
         return null;
@@ -593,7 +669,7 @@ export async function claimNextQueuedJob(
         .prepare(
           `update print_jobs set status = 'printing', claimed_at = ? where id = ? and status = 'queued' returning *`
         )
-        .get(new Date().toISOString(), candidate.id) as
+        .get(nowIso, candidate.id) as
         | Record<string, unknown>
         | undefined;
       db.exec("COMMIT");
@@ -756,8 +832,36 @@ export interface EmployeeRecord {
   name: string;
   employee_id: string;
   active: boolean;
+  role: EmployeeRole;
+  designation: string;
+  department: string;
+  shift: ShiftName | null;
+  reports_to: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+function mapEmployeeRow(row: Record<string, unknown>): EmployeeRecord {
+  const r = String(row.role || "user");
+  const normalizedRole: EmployeeRole =
+    r === "super_admin" || r === "operations_admin" || r === "operator"
+      ? r
+      : r === "admin"
+        ? "super_admin"
+        : "user";
+  return {
+    email: String(row.email),
+    name: String(row.name || ""),
+    employee_id: String(row.employee_id || ""),
+    active: Boolean(row.active),
+    role: normalizedRole,
+    designation: String(row.designation || "Employee"),
+    department: String(row.department || "General"),
+    shift: row.shift === "morning" || row.shift === "night" ? row.shift : null,
+    reports_to: row.reports_to ? String(row.reports_to) : null,
+    created_at: String(row.created_at || ""),
+    updated_at: String(row.updated_at || ""),
+  };
 }
 
 export async function findEmployeeByEmail(
@@ -768,15 +872,7 @@ export async function findEmployeeByEmail(
     const row = getLocalSqlite()
       .prepare(`select * from employees where email = ? limit 1`)
       .get(cleaned) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    return {
-      email: String(row.email),
-      name: String(row.name || ""),
-      employee_id: String(row.employee_id || ""),
-      active: Boolean(row.active),
-      created_at: String(row.created_at || ""),
-      updated_at: String(row.updated_at || ""),
-    };
+    return row ? mapEmployeeRow(row) : null;
   }
 
   const { data } = await getSupabaseAdmin()
@@ -784,7 +880,7 @@ export async function findEmployeeByEmail(
     .select("*")
     .eq("email", cleaned)
     .maybeSingle();
-  return (data as EmployeeRecord | null) ?? null;
+  return data ? mapEmployeeRow(data as Record<string, unknown>) : null;
 }
 
 export async function listAllEmployees(): Promise<EmployeeRecord[]> {
@@ -792,21 +888,14 @@ export async function listAllEmployees(): Promise<EmployeeRecord[]> {
     const rows = getLocalSqlite()
       .prepare(`select * from employees order by email asc`)
       .all() as Array<Record<string, unknown>>;
-    return rows.map((row) => ({
-      email: String(row.email),
-      name: String(row.name || ""),
-      employee_id: String(row.employee_id || ""),
-      active: Boolean(row.active),
-      created_at: String(row.created_at || ""),
-      updated_at: String(row.updated_at || ""),
-    }));
+    return rows.map(mapEmployeeRow);
   }
 
   const { data } = await getSupabaseAdmin()
     .from("employees")
     .select("*")
     .order("email", { ascending: true });
-  return (data || []) as EmployeeRecord[];
+  return ((data || []) as Array<Record<string, unknown>>).map(mapEmployeeRow);
 }
 
 export async function upsertEmployeesList(
@@ -815,21 +904,40 @@ export async function upsertEmployeesList(
     name?: string;
     employeeId?: string;
     active?: boolean;
-  }>
+    role?: EmployeeRole;
+    designation?: string;
+    department?: string;
+    shift?: ShiftName | null;
+    reportsTo?: string | null;
+  }>,
+  options: { preserveExistingActiveAndRole?: boolean } = {}
 ): Promise<number> {
   if (items.length === 0) return 0;
   const nowIso = new Date().toISOString();
+  const preserve = Boolean(options.preserveExistingActiveAndRole);
 
   if (isLocalMode()) {
     const db = getLocalSqlite();
     const stmt = db.prepare(
-      `insert into employees (email, name, employee_id, active, created_at, updated_at)
-       values (?, ?, ?, ?, ?, ?)
-       on conflict (email) do update set
-         name = excluded.name,
-         employee_id = excluded.employee_id,
-         active = excluded.active,
-         updated_at = excluded.updated_at`
+      preserve
+        ? `insert into employees (email, name, employee_id, active, role, designation, department, shift, reports_to, created_at, updated_at)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           on conflict (email) do update set
+             name = case when excluded.name <> '' then excluded.name else employees.name end,
+             employee_id = case when excluded.employee_id <> '' then excluded.employee_id else employees.employee_id end,
+             updated_at = excluded.updated_at`
+        : `insert into employees (email, name, employee_id, active, role, designation, department, shift, reports_to, created_at, updated_at)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           on conflict (email) do update set
+             name = excluded.name,
+             employee_id = excluded.employee_id,
+             active = excluded.active,
+             role = excluded.role,
+             designation = excluded.designation,
+             department = excluded.department,
+             shift = excluded.shift,
+             reports_to = excluded.reports_to,
+             updated_at = excluded.updated_at`
     );
     for (const item of items) {
       stmt.run(
@@ -837,6 +945,11 @@ export async function upsertEmployeesList(
         (item.name || "").trim(),
         (item.employeeId || "").trim(),
         item.active === false ? 0 : 1,
+        item.role || "user",
+        (item.designation || "Employee").trim(),
+        (item.department || "General").trim(),
+        item.shift ?? null,
+        item.reportsTo ?? null,
         nowIso,
         nowIso
       );
@@ -844,15 +957,47 @@ export async function upsertEmployeesList(
     return items.length;
   }
 
+  const supabase = getSupabaseAdmin();
+  if (preserve) {
+    const existing = await listAllEmployees();
+    const existingMap = new Map(existing.map((e) => [e.email, e]));
+    const rows = items.map((item) => {
+      const em = item.email.trim().toLowerCase();
+      const prev = existingMap.get(em);
+      return {
+        email: em,
+        name: (item.name || prev?.name || "").trim(),
+        employee_id: (item.employeeId || prev?.employee_id || "").trim(),
+        active: prev ? prev.active : item.active !== false,
+        role: prev ? prev.role : item.role || "user",
+        designation: prev?.designation || item.designation || "Employee",
+        department: prev?.department || item.department || "General",
+        shift: prev?.shift ?? item.shift ?? null,
+        reports_to: prev?.reports_to ?? item.reportsTo ?? null,
+        updated_at: nowIso,
+      };
+    });
+    const { error } = await supabase
+      .from("employees")
+      .upsert(rows, { onConflict: "email" });
+    if (error) throw new Error(error.message);
+    return rows.length;
+  }
+
   const rows = items.map((item) => ({
     email: item.email.trim().toLowerCase(),
     name: (item.name || "").trim(),
     employee_id: (item.employeeId || "").trim(),
     active: item.active !== false,
+    role: item.role || "user",
+    designation: (item.designation || "Employee").trim(),
+    department: (item.department || "General").trim(),
+    shift: item.shift ?? null,
+    reports_to: item.reportsTo ?? null,
     updated_at: nowIso,
   }));
 
-  const { error } = await getSupabaseAdmin()
+  const { error } = await supabase
     .from("employees")
     .upsert(rows, { onConflict: "email" });
   if (error) throw new Error(error.message);
@@ -874,13 +1019,7 @@ export async function setEmployeeActiveStatus(
       .get(active ? 1 : 0, nowIso, cleaned) as
       | Record<string, unknown>
       | undefined;
-    if (!row) return null;
-    return {
-      email: String(row.email),
-      name: String(row.name || ""),
-      employee_id: String(row.employee_id || ""),
-      active: Boolean(row.active),
-    };
+    return row ? mapEmployeeRow(row) : null;
   }
 
   const { data, error } = await getSupabaseAdmin()
@@ -890,7 +1029,53 @@ export async function setEmployeeActiveStatus(
     .select("*")
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return (data as EmployeeRecord | null) ?? null;
+  return data ? mapEmployeeRow(data as Record<string, unknown>) : null;
+}
+
+export async function updateEmployeeRole(params: {
+  email: string;
+  role: EmployeeRole;
+  designation?: string;
+  shift?: ShiftName | null;
+}): Promise<EmployeeRecord | null> {
+  const cleaned = params.email.trim().toLowerCase();
+  const nowIso = new Date().toISOString();
+  if (isLocalMode()) {
+    const row = getLocalSqlite()
+      .prepare(
+        `update employees
+         set role = ?,
+             designation = coalesce(?, designation),
+             shift = ?,
+             updated_at = ?
+         where email = ?
+         returning *`
+      )
+      .get(
+        params.role,
+        params.designation ?? null,
+        params.shift ?? null,
+        nowIso,
+        cleaned
+      ) as Record<string, unknown> | undefined;
+    return row ? mapEmployeeRow(row) : null;
+  }
+
+  const patch: Record<string, unknown> = {
+    role: params.role,
+    shift: params.shift ?? null,
+    updated_at: nowIso,
+  };
+  if (params.designation) patch.designation = params.designation;
+
+  const { data, error } = await getSupabaseAdmin()
+    .from("employees")
+    .update(patch)
+    .eq("email", cleaned)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapEmployeeRow(data as Record<string, unknown>) : null;
 }
 
 export async function listRecentPrintLogsForExport(): Promise<PrintJobRecord[]> {
@@ -1218,4 +1403,412 @@ export async function runExpirySweep(): Promise<{
     expiredJobs,
     unloggedJobs: (unloggedData || []) as PrintJobRecord[],
   };
+}
+
+// ============================================================================
+// Analytics, Reports, Operations & Audit Repository
+// ============================================================================
+
+export async function listJobsForAnalytics(
+  startIso: string | null,
+  endIso: string | null
+): Promise<PrintJobRecord[]> {
+  if (isLocalMode()) {
+    const db = getLocalSqlite();
+    const rows = db
+      .prepare(
+        `select * from print_jobs where status <> 'draft' order by created_at desc`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(mapSqliteJob);
+  }
+
+  const supabase = getSupabaseAdmin();
+  let q = supabase
+    .from("print_jobs")
+    .select("*")
+    .neq("status", "draft")
+    .order("created_at", { ascending: false })
+    .limit(5000);
+  if (startIso) q = q.gte("created_at", startIso);
+  if (endIso) q = q.lte("created_at", endIso);
+  const { data } = await q;
+  return (data || []) as PrintJobRecord[];
+}
+
+export async function listQueueAndActiveJobs(): Promise<PrintJobRecord[]> {
+  if (isLocalMode()) {
+    const rows = getLocalSqlite()
+      .prepare(
+        `select * from print_jobs
+         where status in ('printing', 'queued', 'pending_approval')
+         order by created_at asc`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(mapSqliteJob);
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("print_jobs")
+    .select("*")
+    .in("status", ["printing", "queued", "pending_approval"])
+    .order("created_at", { ascending: true });
+  return (data || []) as PrintJobRecord[];
+}
+
+export async function getCostSettings(): Promise<CostRates> {
+  if (isLocalMode()) {
+    const row = getLocalSqlite()
+      .prepare(`select bw_cost_paise, color_cost_paise, paper_sheet_paise from print_settings where id = 1`)
+      .get() as Record<string, unknown> | undefined;
+    if (!row) return { bwCostPaise: 75, colorCostPaise: 350, paperSheetPaise: 40 };
+    return {
+      bwCostPaise: Number(row.bw_cost_paise ?? 75),
+      colorCostPaise: Number(row.color_cost_paise ?? 350),
+      paperSheetPaise: Number(row.paper_sheet_paise ?? 40),
+    };
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("print_settings")
+    .select("bw_cost_paise, color_cost_paise, paper_sheet_paise")
+    .eq("id", 1)
+    .maybeSingle();
+  if (!data) return { bwCostPaise: 75, colorCostPaise: 350, paperSheetPaise: 40 };
+  return {
+    bwCostPaise: Number(data.bw_cost_paise ?? 75),
+    colorCostPaise: Number(data.color_cost_paise ?? 350),
+    paperSheetPaise: Number(data.paper_sheet_paise ?? 40),
+  };
+}
+
+export async function updateCostSettings(
+  rates: CostRates,
+  updatedBy: string
+): Promise<CostRates> {
+  const nowIso = new Date().toISOString();
+  if (isLocalMode()) {
+    getLocalSqlite()
+      .prepare(
+        `update print_settings
+         set bw_cost_paise = ?, color_cost_paise = ?, paper_sheet_paise = ?, updated_by = ?, updated_at = ?
+         where id = 1`
+      )
+      .run(
+        rates.bwCostPaise,
+        rates.colorCostPaise,
+        rates.paperSheetPaise,
+        updatedBy,
+        nowIso
+      );
+    return rates;
+  }
+
+  await getSupabaseAdmin()
+    .from("print_settings")
+    .upsert({
+      id: 1,
+      bw_cost_paise: rates.bwCostPaise,
+      color_cost_paise: rates.colorCostPaise,
+      paper_sheet_paise: rates.paperSheetPaise,
+      updated_by: updatedBy,
+      updated_at: nowIso,
+    });
+  return rates;
+}
+
+export async function listShiftChecklists(
+  limit = 30
+): Promise<ShiftChecklistRecord[]> {
+  if (isLocalMode()) {
+    const rows = getLocalSqlite()
+      .prepare(
+        `select * from shift_checklists order by shift_date desc, submitted_at desc limit ?`
+      )
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      operator_email: String(r.operator_email),
+      shift_date: String(r.shift_date),
+      shift: r.shift === "night" ? "night" : "morning",
+      hp_checked: Boolean(r.hp_checked),
+      epson_checked: Boolean(r.epson_checked),
+      paper_checked: Boolean(r.paper_checked),
+      consumables_checked: Boolean(r.consumables_checked),
+      notes: String(r.notes || ""),
+      submitted_at: String(r.submitted_at),
+    }));
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("shift_checklists")
+    .select("*")
+    .order("shift_date", { ascending: false })
+    .order("submitted_at", { ascending: false })
+    .limit(limit);
+  return (data || []) as ShiftChecklistRecord[];
+}
+
+export async function upsertShiftChecklist(input: {
+  operatorEmail: string;
+  shiftDate: string;
+  shift: ShiftName;
+  hpChecked: boolean;
+  epsonChecked: boolean;
+  paperChecked: boolean;
+  consumablesChecked: boolean;
+  notes: string;
+}): Promise<ShiftChecklistRecord> {
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  if (isLocalMode()) {
+    const db = getLocalSqlite();
+    const row = db
+      .prepare(
+        `insert into shift_checklists (id, operator_email, shift_date, shift, hp_checked, epson_checked, paper_checked, consumables_checked, notes, submitted_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict (operator_email, shift_date, shift) do update set
+           hp_checked = excluded.hp_checked,
+           epson_checked = excluded.epson_checked,
+           paper_checked = excluded.paper_checked,
+           consumables_checked = excluded.consumables_checked,
+           notes = excluded.notes,
+           submitted_at = excluded.submitted_at
+         returning *`
+      )
+      .get(
+        id,
+        input.operatorEmail.toLowerCase(),
+        input.shiftDate,
+        input.shift,
+        input.hpChecked ? 1 : 0,
+        input.epsonChecked ? 1 : 0,
+        input.paperChecked ? 1 : 0,
+        input.consumablesChecked ? 1 : 0,
+        input.notes,
+        nowIso
+      ) as Record<string, unknown>;
+    return {
+      id: String(row.id),
+      operator_email: String(row.operator_email),
+      shift_date: String(row.shift_date),
+      shift: row.shift === "night" ? "night" : "morning",
+      hp_checked: Boolean(row.hp_checked),
+      epson_checked: Boolean(row.epson_checked),
+      paper_checked: Boolean(row.paper_checked),
+      consumables_checked: Boolean(row.consumables_checked),
+      notes: String(row.notes || ""),
+      submitted_at: String(row.submitted_at),
+    };
+  }
+
+  const { data, error } = await getSupabaseAdmin()
+    .from("shift_checklists")
+    .upsert(
+      {
+        operator_email: input.operatorEmail.toLowerCase(),
+        shift_date: input.shiftDate,
+        shift: input.shift,
+        hp_checked: input.hpChecked,
+        epson_checked: input.epsonChecked,
+        paper_checked: input.paperChecked,
+        consumables_checked: input.consumablesChecked,
+        notes: input.notes,
+        submitted_at: nowIso,
+      },
+      { onConflict: "operator_email,shift_date,shift" }
+    )
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(error?.message || "Checklist save failed");
+  return data as ShiftChecklistRecord;
+}
+
+export async function listPrinterIssues(
+  limit = 50
+): Promise<PrinterIssueRecord[]> {
+  if (isLocalMode()) {
+    const rows = getLocalSqlite()
+      .prepare(`select * from printer_issues order by created_at desc limit ?`)
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      reported_by: String(r.reported_by),
+      printer_id: r.printer_id as PrinterIssueRecord["printer_id"],
+      issue_type: r.issue_type as PrinterIssueRecord["issue_type"],
+      description: String(r.description),
+      status: r.status as PrinterIssueRecord["status"],
+      created_at: String(r.created_at),
+      resolved_by: r.resolved_by ? String(r.resolved_by) : null,
+      resolved_at: r.resolved_at ? String(r.resolved_at) : null,
+    }));
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("printer_issues")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return (data || []) as PrinterIssueRecord[];
+}
+
+export async function createPrinterIssue(input: {
+  reportedBy: string;
+  printerId: PrinterId | "general";
+  issueType: PrinterIssueRecord["issue_type"];
+  description: string;
+}): Promise<PrinterIssueRecord> {
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  if (isLocalMode()) {
+    getLocalSqlite()
+      .prepare(
+        `insert into printer_issues (id, reported_by, printer_id, issue_type, description, status, created_at)
+         values (?, ?, ?, ?, ?, 'open', ?)`
+      )
+      .run(
+        id,
+        input.reportedBy.toLowerCase(),
+        input.printerId,
+        input.issueType,
+        input.description,
+        nowIso
+      );
+    return {
+      id,
+      reported_by: input.reportedBy.toLowerCase(),
+      printer_id: input.printerId,
+      issue_type: input.issueType,
+      description: input.description,
+      status: "open",
+      created_at: nowIso,
+      resolved_by: null,
+      resolved_at: null,
+    };
+  }
+
+  const { data, error } = await getSupabaseAdmin()
+    .from("printer_issues")
+    .insert({
+      reported_by: input.reportedBy.toLowerCase(),
+      printer_id: input.printerId,
+      issue_type: input.issueType,
+      description: input.description,
+      status: "open",
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(error?.message || "Issue report failed");
+  return data as PrinterIssueRecord;
+}
+
+export async function updatePrinterIssueStatus(params: {
+  id: string;
+  status: "acknowledged" | "resolved";
+  actorEmail: string;
+}): Promise<PrinterIssueRecord | null> {
+  const nowIso = new Date().toISOString();
+  const resolvedBy = params.status === "resolved" ? params.actorEmail : null;
+  const resolvedAt = params.status === "resolved" ? nowIso : null;
+
+  if (isLocalMode()) {
+    const row = getLocalSqlite()
+      .prepare(
+        `update printer_issues
+         set status = ?, resolved_by = coalesce(?, resolved_by), resolved_at = coalesce(?, resolved_at)
+         where id = ? returning *`
+      )
+      .get(params.status, resolvedBy, resolvedAt, params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      reported_by: String(row.reported_by),
+      printer_id: row.printer_id as PrinterIssueRecord["printer_id"],
+      issue_type: row.issue_type as PrinterIssueRecord["issue_type"],
+      description: String(row.description),
+      status: row.status as PrinterIssueRecord["status"],
+      created_at: String(row.created_at),
+      resolved_by: row.resolved_by ? String(row.resolved_by) : null,
+      resolved_at: row.resolved_at ? String(row.resolved_at) : null,
+    };
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("printer_issues")
+    .update({
+      status: params.status,
+      ...(resolvedBy ? { resolved_by: resolvedBy, resolved_at: resolvedAt } : {}),
+    })
+    .eq("id", params.id)
+    .select("*")
+    .maybeSingle();
+  return (data as PrinterIssueRecord | null) ?? null;
+}
+
+export async function insertAdminAuditLog(input: {
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId?: string | null;
+  details?: Record<string, unknown>;
+}): Promise<void> {
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  if (isLocalMode()) {
+    getLocalSqlite()
+      .prepare(
+        `insert into admin_audit_logs (id, actor_email, actor_role, action, target_type, target_id, details, created_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.actorEmail,
+        input.actorRole,
+        input.action,
+        input.targetType,
+        input.targetId ?? null,
+        JSON.stringify(input.details ?? {}),
+        nowIso
+      );
+    return;
+  }
+
+  await getSupabaseAdmin().from("admin_audit_logs").insert({
+    actor_email: input.actorEmail,
+    actor_role: input.actorRole,
+    action: input.action,
+    target_type: input.targetType,
+    target_id: input.targetId ?? null,
+    details: input.details ?? {},
+  });
+}
+
+export async function listAdminAuditLogs(
+  limit = 50
+): Promise<AdminAuditLogRecord[]> {
+  if (isLocalMode()) {
+    const rows = getLocalSqlite()
+      .prepare(`select * from admin_audit_logs order by created_at desc limit ?`)
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      actor_email: String(r.actor_email),
+      actor_role: String(r.actor_role),
+      action: String(r.action),
+      target_type: String(r.target_type),
+      target_id: r.target_id ? String(r.target_id) : null,
+      details: JSON.parse(String(r.details || "{}")),
+      created_at: String(r.created_at),
+    }));
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("admin_audit_logs")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return (data || []) as AdminAuditLogRecord[];
 }

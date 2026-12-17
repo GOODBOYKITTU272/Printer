@@ -26,7 +26,7 @@ export function ApplyWizzIcon({ size = 32 }: { size?: number }) {
 
 export function ApplyWizzLogo({
   dark = false,
-  subtitle,
+  subtitle = "SNAP",
 }: {
   dark?: boolean;
   subtitle?: string;
@@ -40,7 +40,7 @@ export function ApplyWizzLogo({
             dark ? "text-white" : "text-[#1E1E1E]"
           }`}
         >
-          APPLY WIZZ
+          APPLYWIZZ
           {subtitle && (
             <span
               className={`ml-1.5 font-semibold ${

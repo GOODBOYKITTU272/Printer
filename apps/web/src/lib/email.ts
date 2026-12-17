@@ -242,7 +242,7 @@ function renderEmailLayout(params: {
                       A<span style="color:#29FE29;">w</span>
                     </span>
                     <span style="color:#ffffff;font-weight:700;font-size:15px;letter-spacing:0.3px;">
-                      APPLY WIZZ <span style="color:#29FE29;">PRINT</span>
+                      APPLYWIZZ <span style="color:#29FE29;">SNAP</span>
                     </span>
                   </td>
                   <td style="text-align:right;vertical-align:middle;">
@@ -285,7 +285,7 @@ function renderEmailLayout(params: {
 }
 
 export async function sendOtpEmail(email: string, otp: string): Promise<void> {
-  const subject = `${otp} is your Apply Wizz Print verification code`;
+  const subject = `${otp} is your ApplyWizz Snap verification code`;
   if (isLocalMode()) {
     recordLocalOtp(email, otp);
     recordLocalEmailOutbox({

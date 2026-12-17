@@ -5,13 +5,19 @@ import {
   markJobLoggedToSheet,
 } from "@/lib/db";
 import { appendLocalPrintLogCsv } from "@/lib/local-db";
-import type { PrintJobRecord } from "@/types/print";
+import { normalizeRole } from "@/lib/permissions";
+import type { EmployeeRole, PrintJobRecord, ShiftName } from "@/types/print";
 
 export interface SheetEmployee {
   email: string;
   name: string;
   employeeId: string;
   active: boolean;
+  role: EmployeeRole;
+  designation: string;
+  department: string;
+  shift: ShiftName | null;
+  reportsTo: string | null;
 }
 
 export function normalizeEmail(email: string): string {
@@ -45,6 +51,11 @@ export async function findActiveEmployee(
     name: emp.name,
     employeeId: emp.employee_id,
     active: emp.active,
+    role: normalizeRole(emp.role),
+    designation: emp.designation || "Employee",
+    department: emp.department || "General",
+    shift: emp.shift === "morning" || emp.shift === "night" ? emp.shift : null,
+    reportsTo: emp.reports_to || null,
   };
 }
 
