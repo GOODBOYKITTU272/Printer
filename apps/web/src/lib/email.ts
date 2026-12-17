@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { Resend } from "resend";
 import { PRINTER_LABELS } from "@/lib/constants";
 import { isLocalMode } from "@/lib/db";
@@ -5,10 +6,73 @@ import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { recordLocalEmailOutbox, recordLocalOtp } from "@/lib/local-db";
 import type { PrintJobRecord } from "@/types/print";
 
+function getSmtpTransporter() {
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!user || !pass) return null;
+
+  const host = process.env.SMTP_HOST || "smtp.office365.com";
+  const port = Number(process.env.SMTP_PORT || 587);
+
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port === 587,
+    auth: { user, pass },
+  });
+}
+
 function getResendClient(): Resend | null {
   const key = process.env.RESEND_API_KEY;
   if (!key) return null;
   return new Resend(key);
+}
+
+function getSenderAddress(): string {
+  if (process.env.EMAIL_FROM) return process.env.EMAIL_FROM;
+  if (process.env.SMTP_USER) {
+    return `Apply Wizz Print <${process.env.SMTP_USER}>`;
+  }
+  return "Apply Wizz Print <noreply@applywizz.ai>";
+}
+
+async function deliverEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<void> {
+  const from = getSenderAddress();
+  const smtp = getSmtpTransporter();
+  if (smtp) {
+    await smtp.sendMail({
+      from,
+      to: params.to,
+      subject: params.subject,
+      html: params.html,
+    });
+    return;
+  }
+
+  const resend = getResendClient();
+  if (resend) {
+    const { error } = await resend.emails.send({
+      from,
+      to: params.to,
+      subject: params.subject,
+      html: params.html,
+    });
+    if (error) {
+      throw new Error(`Resend failed: ${error.message}`);
+    }
+    return;
+  }
+
+  if (process.env.NODE_ENV === "production" && !isLocalMode()) {
+    throw new Error(
+      "Email transport not configured. Set SMTP_HOST/SMTP_USER/SMTP_PASS (Outlook) or RESEND_API_KEY."
+    );
+  }
 }
 
 export async function sendOtpEmail(email: string, otp: string): Promise<void> {
@@ -23,20 +87,17 @@ export async function sendOtpEmail(email: string, otp: string): Promise<void> {
     });
   }
 
-  const resend = getResendClient();
-  const from =
-    process.env.EMAIL_FROM || "Apply Wizz Print <onboarding@resend.dev>";
-
-  if (!resend) {
+  if (!getSmtpTransporter() && !getResendClient()) {
     if (process.env.NODE_ENV === "production" && !isLocalMode()) {
-      throw new Error("RESEND_API_KEY is not configured.");
+      throw new Error(
+        "Email transport not configured. Set Outlook SMTP credentials or RESEND_API_KEY."
+      );
     }
     console.info(`[LOCAL OTP] ${email} => ${otp}`);
     return;
   }
 
-  const { error } = await resend.emails.send({
-    from,
+  await deliverEmail({
     to: email,
     subject,
     html: `
@@ -56,10 +117,6 @@ export async function sendOtpEmail(email: string, otp: string): Promise<void> {
       </div>
     `,
   });
-
-  if (error) {
-    throw new Error(`Failed to send OTP email: ${error.message}`);
-  }
 }
 
 export async function sendPrintReadyEmail(
@@ -72,6 +129,7 @@ export async function sendPrintReadyEmail(
     printerName
   );
   const subject = greeting.subject;
+
   if (isLocalMode()) {
     recordLocalEmailOutbox({
       to: job.employee_email,
@@ -81,14 +139,10 @@ export async function sendPrintReadyEmail(
     });
   }
 
-  const resend = getResendClient();
-  if (!resend) return;
-  const from =
-    process.env.EMAIL_FROM || "Apply Wizz Print <onboarding@resend.dev>";
+  if (!getSmtpTransporter() && !getResendClient()) return;
 
   try {
-    await resend.emails.send({
-      from,
+    await deliverEmail({
       to: job.employee_email,
       subject,
       html: `
@@ -138,14 +192,10 @@ export async function sendPrintIssueEmail(
     });
   }
 
-  const resend = getResendClient();
-  if (!resend) return;
-  const from =
-    process.env.EMAIL_FROM || "Apply Wizz Print <onboarding@resend.dev>";
+  if (!getSmtpTransporter() && !getResendClient()) return;
 
   try {
-    await resend.emails.send({
-      from,
+    await deliverEmail({
       to: job.employee_email,
       subject,
       html: `
@@ -183,14 +233,10 @@ export async function sendAdminApprovalAlert(
     });
   }
 
-  const resend = getResendClient();
-  if (!adminEmail || !resend) return;
-  const from =
-    process.env.EMAIL_FROM || "Apply Wizz Print <onboarding@resend.dev>";
+  if (!adminEmail || (!getSmtpTransporter() && !getResendClient())) return;
 
   try {
-    await resend.emails.send({
-      from,
+    await deliverEmail({
       to: adminEmail,
       subject: `Approval Needed (${job.total_print_pages} pages): ${job.employee_email}`,
       html: `

@@ -17,16 +17,17 @@ Zero-Wi-Fi office QR printing system for **ApplyWizz** (`@applywizz.ai`) connect
 
 ## Setup Guide
 
-### 1. Supabase (Database & Private Storage)
-1. Create a Supabase project.
-2. Run the SQL migration in [supabase/migrations/001_initial_schema.sql](supabase/migrations/001_initial_schema.sql) inside Supabase SQL Editor.
-3. Copy your Project URL and `service_role` key.
+### 1. Supabase (Database, Employees & Private Storage)
+1. Run the SQL migrations in [supabase/migrations/](supabase/migrations/) (`001_initial_schema.sql` and `002_supabase_only_employees.sql`).
+2. Add/import `@applywizz.ai` employees directly inside `/admin` (no Google Sheets needed!).
 
-### 2. Google Sheet (`Employees` + `PrintLogs`)
-1. Create a Google Sheet with two tabs:
-   - **`Employees`**: Columns `Email` | `Name` | `Employee_ID` | `Active` (`TRUE` / `FALSE`)
-   - **`PrintLogs`**: Columns `Timestamp` | `Job_ID` | `Email` | `Employee_ID` | `File_Name` | `Selected_Pages` | `Copies` | `Total_Print_Pages` | `Color_Mode` | `Printer` | `Sides` | `Approval_Status` | `Approved_By` | `Print_Status`
-2. Create a Google Cloud Service Account, enable Google Sheets API, download the JSON key, and **Share** the Google Sheet (Editor access) with the service account email.
+### 2. Email Delivery via Outlook SMTP (`noreply@applywizz.ai`)
+Set in Vercel Production environment variables:
+- `SMTP_HOST=smtp.office365.com`
+- `SMTP_PORT=587`
+- `SMTP_USER=noreply@applywizz.ai`
+- `SMTP_PASS=<your-outlook-password-or-app-password>`
+- `EMAIL_FROM=Apply Wizz Print <noreply@applywizz.ai>`
 
 ### 3. Deploy Cloud Portal (`apps/web`) to Vercel
 1. Set Root Directory in Vercel to `apps/web`.

@@ -112,6 +112,15 @@ export function getLocalSqlite(): DatabaseSync {
       updated_at text not null
     );
 
+    create table if not exists employees (
+      email text primary key,
+      name text not null default '',
+      employee_id text not null default '',
+      active integer not null default 1,
+      created_at text not null,
+      updated_at text not null
+    );
+
     create table if not exists employees_cache (
       email text primary key,
       name text,
@@ -127,6 +136,29 @@ export function getLocalSqlite(): DatabaseSync {
     create index if not exists idx_local_otp_email_created
       on otp_challenges (email, created_at desc);
   `);
+
+  // Seed default local employees once if employees table is empty
+  const cntRow = db.prepare(`select count(*) as cnt from employees`).get() as {
+    cnt: number;
+  };
+  if (Number(cntRow?.cnt ?? 0) === 0) {
+    const nowIso = new Date().toISOString();
+    const seedStmt = db.prepare(
+      `insert or ignore into employees (email, name, employee_id, active, created_at, updated_at)
+       values (?, ?, ?, ?, ?, ?)`
+    );
+    for (const emp of readLocalEmployeesCsv()) {
+      seedStmt.run(
+        emp.email,
+        emp.name,
+        emp.employee_id,
+        emp.active ? 1 : 0,
+        nowIso,
+        nowIso
+      );
+    }
+  }
+
   sqliteDb = db;
   return db;
 }

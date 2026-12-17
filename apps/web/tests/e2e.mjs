@@ -426,20 +426,38 @@ async function run() {
     );
     console.log("9. [PASS] Corrupt/locked PDF rejected server-side & purged");
 
-    // Test 9: Live Employee Revocation (Priya active -> verify -> set FALSE -> blocked)
+    // Test 9: Live Employee Revocation via Admin API (Priya active -> verify -> set FALSE -> blocked)
     const priyaCookie = await authenticateEmployee("priya@applywizz.ai");
-    const csvPath = path.join(DATA_DIR, "employees.csv");
-    const updatedCsv = fs
-      .readFileSync(csvPath, "utf8")
-      .replace("priya@applywizz.ai,Priya Nair,AW-102,TRUE", "priya@applywizz.ai,Priya Nair,AW-102,FALSE");
-    fs.writeFileSync(csvPath, updatedCsv, "utf8");
+    const revokeRes = await fetch(`${BASE_URL}/api/admin/employees`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({ email: "priya@applywizz.ai", active: false }),
+    });
+    assert.equal(revokeRes.status, 200);
 
     const priyaSessRes = await fetch(`${BASE_URL}/api/auth/session`, {
       headers: { Cookie: priyaCookie },
     });
     const priyaSess = await priyaSessRes.json();
     assert.equal(priyaSess.authenticated, false, "revoked employee cookie must be invalidated live");
-    console.log("10. [PASS] Live employee revocation blocks 30-day cookie immediately");
+    console.log("10. [PASS] Live employee revocation via Admin API blocks 30-day cookie immediately");
+
+    // Test 9b: Bulk Add Employee + CSV Export via Admin API
+    const bulkRes = await fetch(`${BASE_URL}/api/admin/employees`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ bulkText: "ravi@applywizz.ai,Ravi Kumar,AW-108" }),
+    });
+    assert.equal(bulkRes.status, 200);
+    const exportRes = await fetch(`${BASE_URL}/api/admin/export-logs`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportCsv = await exportRes.text();
+    assert.ok(exportCsv.includes("Offer_Letter.pdf"));
 
     // Test 10: Cron Cleanup of Expired Drafts + SQLite Check
     const expDraft = await uploadDraft(pdf4, "abandoned.pdf", 4);
