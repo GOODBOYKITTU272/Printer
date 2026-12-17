@@ -6,6 +6,102 @@ import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { recordLocalEmailOutbox, recordLocalOtp } from "@/lib/local-db";
 import type { PrintJobRecord } from "@/types/print";
 
+let cachedGraphToken: { token: string; expiresAtMs: number } | null = null;
+
+function hasGraphConfig(): boolean {
+  return Boolean(
+    process.env.MICROSOFT_TENANT_ID &&
+      process.env.MICROSOFT_CLIENT_ID &&
+      process.env.MICROSOFT_CLIENT_SECRET
+  );
+}
+
+async function getMicrosoftGraphToken(): Promise<string> {
+  if (
+    cachedGraphToken &&
+    Date.now() < cachedGraphToken.expiresAtMs - 60_000
+  ) {
+    return cachedGraphToken.token;
+  }
+
+  const tenantId = process.env.MICROSOFT_TENANT_ID!;
+  const clientId = process.env.MICROSOFT_CLIENT_ID!;
+  const clientSecret = process.env.MICROSOFT_CLIENT_SECRET!;
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    scope: "https://graph.microsoft.com/.default",
+    grant_type: "client_credentials",
+  });
+
+  const res = await fetch(
+    `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`Microsoft Graph token error (HTTP ${res.status})`);
+  }
+
+  const data = (await res.json()) as {
+    access_token: string;
+    expires_in?: number;
+  };
+  const ttlSec = Number(data.expires_in || 3599);
+  cachedGraphToken = {
+    token: data.access_token,
+    expiresAtMs: Date.now() + ttlSec * 1000,
+  };
+  return data.access_token;
+}
+
+async function sendViaMicrosoftGraph(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<void> {
+  const sender = process.env.MICROSOFT_SENDER_EMAIL || "noreply@applywizz.ai";
+  const token = await getMicrosoftGraphToken();
+
+  const res = await fetch(
+    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(sender)}/sendMail`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          subject: params.subject,
+          body: {
+            contentType: "HTML",
+            content: params.html,
+          },
+          toRecipients: [
+            {
+              emailAddress: { address: params.to },
+            },
+          ],
+        },
+        saveToSentItems: false,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(
+      `Microsoft Graph sendMail failed (HTTP ${res.status}): ${errText.slice(0, 200)}`
+    );
+  }
+}
+
 function getSmtpTransporter() {
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
@@ -29,8 +125,15 @@ function getResendClient(): Resend | null {
   return new Resend(key);
 }
 
+function hasEmailTransport(): boolean {
+  return hasGraphConfig() || Boolean(getSmtpTransporter() || getResendClient());
+}
+
 function getSenderAddress(): string {
   if (process.env.EMAIL_FROM) return process.env.EMAIL_FROM;
+  if (process.env.MICROSOFT_SENDER_EMAIL) {
+    return `Apply Wizz Print <${process.env.MICROSOFT_SENDER_EMAIL}>`;
+  }
   if (process.env.SMTP_USER) {
     return `Apply Wizz Print <${process.env.SMTP_USER}>`;
   }
@@ -42,6 +145,11 @@ async function deliverEmail(params: {
   subject: string;
   html: string;
 }): Promise<void> {
+  if (hasGraphConfig()) {
+    await sendViaMicrosoftGraph(params);
+    return;
+  }
+
   const from = getSenderAddress();
   const smtp = getSmtpTransporter();
   if (smtp) {
@@ -70,7 +178,7 @@ async function deliverEmail(params: {
 
   if (process.env.NODE_ENV === "production" && !isLocalMode()) {
     throw new Error(
-      "Email transport not configured. Set SMTP_HOST/SMTP_USER/SMTP_PASS (Outlook) or RESEND_API_KEY."
+      "Email transport not configured. Set Microsoft Graph, SMTP, or RESEND_API_KEY."
     );
   }
 }
@@ -87,10 +195,10 @@ export async function sendOtpEmail(email: string, otp: string): Promise<void> {
     });
   }
 
-  if (!getSmtpTransporter() && !getResendClient()) {
+  if (!hasEmailTransport()) {
     if (process.env.NODE_ENV === "production" && !isLocalMode()) {
       throw new Error(
-        "Email transport not configured. Set Outlook SMTP credentials or RESEND_API_KEY."
+        "Email transport not configured. Set Microsoft Graph or SMTP credentials."
       );
     }
     console.info(`[LOCAL OTP] ${email} => ${otp}`);
@@ -139,7 +247,7 @@ export async function sendPrintReadyEmail(
     });
   }
 
-  if (!getSmtpTransporter() && !getResendClient()) return;
+  if (!hasEmailTransport()) return;
 
   try {
     await deliverEmail({
@@ -192,7 +300,7 @@ export async function sendPrintIssueEmail(
     });
   }
 
-  if (!getSmtpTransporter() && !getResendClient()) return;
+  if (!hasEmailTransport()) return;
 
   try {
     await deliverEmail({
@@ -233,7 +341,7 @@ export async function sendAdminApprovalAlert(
     });
   }
 
-  if (!adminEmail || (!getSmtpTransporter() && !getResendClient())) return;
+  if (!adminEmail || !hasEmailTransport()) return;
 
   try {
     await deliverEmail({
