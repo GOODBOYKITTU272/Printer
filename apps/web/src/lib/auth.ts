@@ -2,6 +2,8 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { requireEnv } from "@/lib/env";
+import { findActiveEmployee } from "@/lib/sheets";
+import type { EmployeeSessionInfo } from "@/types/print";
 
 export const EMP_COOKIE_NAME = "aw_emp_session";
 export const ADMIN_COOKIE_NAME = "aw_admin_session";
@@ -52,6 +54,41 @@ export async function readEmployeeCookieEmail(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export const ANONYMOUS_EMPLOYEE_SESSION: EmployeeSessionInfo = {
+  authenticated: false,
+  email: null,
+  name: null,
+  employeeId: null,
+};
+
+/**
+ * Validates the signed employee session cookie against active employee records.
+ */
+export async function resolveEmployeeSession(): Promise<{
+  session: EmployeeSessionInfo;
+  shouldClearCookie: boolean;
+}> {
+  const email = await readEmployeeCookieEmail();
+  if (!email) {
+    return { session: ANONYMOUS_EMPLOYEE_SESSION, shouldClearCookie: false };
+  }
+
+  const emp = await findActiveEmployee(email);
+  if (!emp) {
+    return { session: ANONYMOUS_EMPLOYEE_SESSION, shouldClearCookie: true };
+  }
+
+  return {
+    session: {
+      authenticated: true,
+      email: emp.email,
+      name: emp.name,
+      employeeId: emp.employeeId,
+    },
+    shouldClearCookie: false,
+  };
 }
 
 export async function signAdminCookie(): Promise<string> {

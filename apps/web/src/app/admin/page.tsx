@@ -17,6 +17,7 @@ import {
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
 import { PRINTER_LABELS } from "@/lib/constants";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { PrintJobRecord, SystemStatusResponse } from "@/types/print";
 
 interface AdminEmployeeRow {
@@ -73,9 +74,9 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     void loadDashboard();
-    const timer = setInterval(() => void loadDashboard(), 5000);
-    return () => clearInterval(timer);
   }, [loadDashboard]);
+
+  useVisibilityPoll(loadDashboard, 5000, true);
 
   async function handleApprove(id: string) {
     setBusyJobId(id);

@@ -1,39 +1,20 @@
 import { NextResponse } from "next/server";
-import { EMP_COOKIE_NAME, readEmployeeCookieEmail } from "@/lib/auth";
-import { findActiveEmployee } from "@/lib/sheets";
+import { EMP_COOKIE_NAME, resolveEmployeeSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const email = await readEmployeeCookieEmail();
-  if (!email) {
-    return NextResponse.json({
-      authenticated: false,
-      email: null,
-      name: null,
-      employeeId: null,
-    });
-  }
-
-  const emp = await findActiveEmployee(email);
-  if (!emp) {
+  const { session, shouldClearCookie } = await resolveEmployeeSession();
+  if (shouldClearCookie) {
     const res = NextResponse.json({
-      authenticated: false,
-      email: null,
-      name: null,
-      employeeId: null,
+      ...session,
       reason: "Your ApplyWizz print access is currently inactive.",
     });
     res.cookies.delete(EMP_COOKIE_NAME);
     return res;
   }
 
-  return NextResponse.json({
-    authenticated: true,
-    email: emp.email,
-    name: emp.name,
-    employeeId: emp.employeeId,
-  });
+  return NextResponse.json(session);
 }
 
 export async function DELETE() {

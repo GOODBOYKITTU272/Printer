@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -16,14 +17,12 @@ import {
   Upload,
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
-import { DocumentPreviewModal } from "@/components/employee/DocumentPreviewModal";
 import {
   Button,
   Card,
   SegmentedToggle,
   StatusBadge,
 } from "@/components/ui/Primitives";
-import { PDFDocument } from "pdf-lib";
 import {
   ALLOWED_MIMES,
   MAX_COPIES,
@@ -37,6 +36,14 @@ import {
   renderPdfPageToDataUrl,
 } from "@/lib/pdf-preview";
 import type { ColorMode, SidesMode, SystemStatusResponse } from "@/types/print";
+
+const DocumentPreviewModal = dynamic(
+  () =>
+    import("@/components/employee/DocumentPreviewModal").then(
+      (mod) => mod.DocumentPreviewModal
+    ),
+  { ssr: false }
+);
 
 export interface PreparedDraftState {
   draftId: string;
@@ -187,6 +194,7 @@ export function UploadConfigScreen({
         const buffer = await file.arrayBuffer();
         bufferCopy = buffer;
         try {
+          const { PDFDocument } = await import("pdf-lib");
           const pdf = await PDFDocument.load(buffer, {
             ignoreEncryption: false,
           });

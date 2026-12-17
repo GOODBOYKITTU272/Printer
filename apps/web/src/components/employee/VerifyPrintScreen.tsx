@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -17,6 +17,7 @@ import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
 import { getTimeBasedPrintMessage } from "@/lib/greetings";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { EmployeeSessionInfo, JobStatus, QueueStats } from "@/types/print";
 import type { PreparedDraftState } from "./UploadConfigScreen";
 
@@ -86,28 +87,31 @@ export function VerifyPrintScreen({
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  useEffect(() => {
-    if (!submittedJob) return;
-    const terminal: JobStatus[] = ["completed", "failed", "rejected", "expired"];
-    if (terminal.includes(submittedJob.status)) return;
+  const jobIdToPoll = submittedJob?.id || null;
+  const shouldPollJob = Boolean(
+    submittedJob &&
+      !["completed", "failed", "rejected", "expired"].includes(
+        submittedJob.status
+      )
+  );
 
-    const timer = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/jobs/${submittedJob.id}`, {
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.job) {
-          setSubmittedJob(data.job);
-        }
-      } catch {
-        // Ignore transient poll errors
+  const pollSubmittedJob = useCallback(async () => {
+    if (!jobIdToPoll) return;
+    try {
+      const res = await fetch(`/api/jobs/${jobIdToPoll}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.job) {
+        setSubmittedJob(data.job);
       }
-    }, 1500);
+    } catch {
+      // Ignore transient poll errors
+    }
+  }, [jobIdToPoll]);
 
-    return () => clearInterval(timer);
-  }, [submittedJob]);
+  useVisibilityPoll(pollSubmittedJob, 1500, shouldPollJob);
 
   async function handleSendOtp() {
     setErrorMsg(null);

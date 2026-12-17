@@ -16,6 +16,7 @@ import {
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { JobStatus, QueueStats } from "@/types/print";
 
 interface HistoryJobItem {
@@ -75,11 +76,9 @@ export default function MyPrintsHistoryPage() {
 
   useEffect(() => {
     void loadHistory();
-    const timer = setInterval(() => {
-      if (authenticated) void loadHistory();
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [authenticated, loadHistory]);
+  }, [loadHistory]);
+
+  useVisibilityPoll(loadHistory, 3000, authenticated);
 
   async function handleSendOtp() {
     setAuthError(null);
