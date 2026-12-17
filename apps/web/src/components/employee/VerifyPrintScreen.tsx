@@ -16,6 +16,7 @@ import {
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
+import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import type { EmployeeSessionInfo, JobStatus, QueueStats } from "@/types/print";
 import type { PreparedDraftState } from "./UploadConfigScreen";
 
@@ -428,7 +429,12 @@ export function VerifyPrintScreen({
         )}
 
         {/* Dedicated PRINT DONE Screen */}
-        {isCompleted && submittedJob && (
+        {isCompleted && submittedJob && (() => {
+          const greeting = getTimeBasedPrintMessage(
+            session.name || session.email || email || "there",
+            PRINTER_LABELS[submittedJob.targetPrinter]
+          );
+          return (
           <div className="space-y-4">
             <div className="rounded-3xl bg-[#0B1D33] text-white p-6 text-center space-y-3 shadow-sm">
               <div className="mx-auto w-14 h-14 rounded-full bg-[#29FE29] text-[#1E1E1E] flex items-center justify-center">
@@ -438,14 +444,10 @@ export function VerifyPrintScreen({
                 PRINT DONE ✓
               </div>
               <h1 className="text-2xl font-bold tracking-tight">
-                Your print is ready!
+                {greeting.headline}
               </h1>
-              <p className="text-sm text-white/80">
-                Please pick up your pages from{" "}
-                <strong className="text-white">
-                  {PRINTER_LABELS[submittedJob.targetPrinter]}
-                </strong>
-                .
+              <p className="text-sm text-white/85">
+                {greeting.message}
               </p>
             </div>
 
@@ -478,7 +480,8 @@ export function VerifyPrintScreen({
               </div>
             </Card>
           </div>
-        )}
+          );
+        })()}
 
         {/* Active Queue / ETA / Approval / Error Status */}
         {submittedJob && !isCompleted && (

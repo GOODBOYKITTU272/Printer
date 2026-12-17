@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import { PRINTER_LABELS } from "@/lib/constants";
 import { isLocalMode } from "@/lib/db";
+import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { recordLocalEmailOutbox, recordLocalOtp } from "@/lib/local-db";
 import type { PrintJobRecord } from "@/types/print";
 
@@ -66,7 +67,11 @@ export async function sendPrintReadyEmail(
   appUrl?: string
 ): Promise<void> {
   const printerName = PRINTER_LABELS[job.target_printer];
-  const subject = `Thanks! Your print is ready at ${printerName}`;
+  const greeting = getTimeBasedPrintMessage(
+    job.employee_name || job.employee_email,
+    printerName
+  );
+  const subject = greeting.subject;
   if (isLocalMode()) {
     recordLocalEmailOutbox({
       to: job.employee_email,
@@ -94,18 +99,18 @@ export async function sendPrintReadyEmail(
           <div style="background:#29FE29;color:#1E1E1E;display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-bottom:10px;">
             PRINT READY ✓
           </div>
-          <h2 style="margin:0 0 8px;color:#1E1E1E;font-size:18px;">Thanks, your print is ready!</h2>
+          <h2 style="margin:0 0 8px;color:#1E1E1E;font-size:18px;">${greeting.headline}</h2>
           <p style="margin:0 0 14px;color:#475569;font-size:14px;">
-            Please collect your document from <strong>${printerName}</strong>.
+            ${greeting.message}
           </p>
           <ul style="color:#1E1E1E;font-size:13px;line-height:1.7;padding-left:18px;margin:0 0 16px;">
             <li><strong>File:</strong> ${job.file_name}</li>
             <li><strong>Total Pages Printed:</strong> ${job.total_print_pages} (${job.copies} ${job.copies === 1 ? "copy" : "copies"}, ${job.sides})</li>
-            <li><strong>Mode:</strong> ${job.color_mode === "color" ? "Color" : "Black & White"}</li>
+            <li><strong>Printer:</strong> ${printerName} (${job.color_mode === "color" ? "Color" : "Black & White"})</li>
           </ul>
           ${appUrl ? `<a href="${appUrl}/history" style="display:inline-block;background:#2C76FF;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:13px;">View My Prints</a>` : ""}
           <p style="margin:14px 0 0;color:#64748b;font-size:12px;">
-            For security, your uploaded file was permanently deleted after printing.
+            Your uploaded file was permanently deleted automatically after printing.
           </p>
         </div>
       `,
