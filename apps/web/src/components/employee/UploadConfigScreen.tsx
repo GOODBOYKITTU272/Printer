@@ -613,7 +613,9 @@ export function UploadConfigScreen({
               </div>
               {sidesLockedToSingle && (
                 <p className="text-xs text-[#64748B]">
-                  Epson L8050 supports single-sided printing only.
+                  Note: Epson EcoTank L8050 has no automatic double-sided (duplex)
+                  hardware, so Color prints single-sided only (prevents manual-flip
+                  popups). Switch to Black &amp; White (HP M208dw) for double-sided.
                 </p>
               )}
             </div>

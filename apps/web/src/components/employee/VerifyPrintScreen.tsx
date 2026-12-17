@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
+import {
+  WorkEmailInput,
+  resolveWorkEmail,
+} from "@/components/ui/WorkEmailInput";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
 import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
@@ -115,7 +119,7 @@ export function VerifyPrintScreen({
 
   async function handleSendOtp() {
     setErrorMsg(null);
-    const cleaned = email.trim().toLowerCase();
+    const cleaned = resolveWorkEmail(email);
     if (!cleaned.endsWith(`@${ALLOWED_EMAIL_DOMAIN}`)) {
       setErrorMsg(`Please enter your official @${ALLOWED_EMAIL_DOMAIN} email.`);
       return;
@@ -157,7 +161,7 @@ export function VerifyPrintScreen({
         const verifyRes = await fetch("/api/auth/verify-otp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: email.trim().toLowerCase(), otp }),
+          body: JSON.stringify({ email: resolveWorkEmail(email), otp }),
         });
         const verifyData = await verifyRes.json();
         if (!verifyRes.ok) {
@@ -351,20 +355,15 @@ export function VerifyPrintScreen({
                     Official Email ID
                   </label>
                   <div className="flex gap-2">
-                    <input
+                    <WorkEmailInput
                       id="employee-email"
-                      type="email"
-                      autoComplete="email"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && email.trim() && cooldown === 0 && !sendingOtp) {
-                          e.preventDefault();
+                      onChange={setEmail}
+                      onEnter={() => {
+                        if (email.trim() && cooldown === 0 && !sendingOtp) {
                           void handleSendOtp();
                         }
                       }}
-                      placeholder={`name@${ALLOWED_EMAIL_DOMAIN}`}
-                      className="min-w-0 flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] text-base focus:outline-none focus:border-[#2C76FF]"
                     />
                     <Button
                       type="button"

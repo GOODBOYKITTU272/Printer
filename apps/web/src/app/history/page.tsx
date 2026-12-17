@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
+import {
+  WorkEmailInput,
+  resolveWorkEmail,
+} from "@/components/ui/WorkEmailInput";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { JobStatus, QueueStats } from "@/types/print";
@@ -82,7 +86,7 @@ export default function MyPrintsHistoryPage() {
 
   async function handleSendOtp() {
     setAuthError(null);
-    const cleaned = emailInput.trim().toLowerCase();
+    const cleaned = resolveWorkEmail(emailInput);
     if (!cleaned.endsWith(`@${ALLOWED_EMAIL_DOMAIN}`)) {
       setAuthError(`Enter your official @${ALLOWED_EMAIL_DOMAIN} email.`);
       return;
@@ -114,7 +118,7 @@ export default function MyPrintsHistoryPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: emailInput.trim().toLowerCase(),
+          email: resolveWorkEmail(emailInput),
           otp: otp.trim(),
         }),
       });
@@ -188,12 +192,14 @@ export default function MyPrintsHistoryPage() {
             </div>
 
             <div className="flex gap-2">
-              <input
-                type="email"
+              <WorkEmailInput
                 value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder={`name@${ALLOWED_EMAIL_DOMAIN}`}
-                className="min-w-0 flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] text-base"
+                onChange={setEmailInput}
+                onEnter={() => {
+                  if (!busyAuth && emailInput.trim()) {
+                    void handleSendOtp();
+                  }
+                }}
               />
               <Button
                 type="button"
