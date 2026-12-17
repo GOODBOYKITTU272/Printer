@@ -128,8 +128,9 @@ def process_one_job(cfg: AgentConfig) -> bool:
         dl.raise_for_status()
         raw_path.write_bytes(dl.content)
 
+        orientation = job.get("orientation", "portrait")
         selected_pages = prepare_printable_pdf(
-            raw_path, job["fileMime"], job["pageRange"], ready_pdf
+            raw_path, job["fileMime"], job["pageRange"], ready_pdf, orientation
         )
         expected_total = selected_pages * int(job["copies"])
 
@@ -141,6 +142,7 @@ def process_one_job(cfg: AgentConfig) -> bool:
             sides=job["sides"],
             copies=int(job["copies"]),
             expected_pages=expected_total,
+            orientation=orientation,
         )
 
         requests.post(

@@ -269,6 +269,7 @@ async function run() {
         idempotencyKey: crypto.randomUUID(),
         colorMode: "color",
         sides: "double",
+        orientation: "landscape",
         copies: 1,
         pageRange: "all",
       }),
@@ -276,6 +277,7 @@ async function run() {
     const { job: job2 } = await job2Res.json();
     assert.equal(job2.targetPrinter, "epson_l8050");
     assert.equal(job2.sides, "single", "Epson L8050 must force single-sided");
+    assert.equal(job2.orientation, "landscape");
 
     const claim2Res = await fetch(`${BASE_URL}/api/agent/claim`, {
       method: "POST",
@@ -283,6 +285,7 @@ async function run() {
     });
     const { job: claimed2 } = await claim2Res.json();
     assert.equal(claimed2.sides, "single");
+    assert.equal(claimed2.orientation, "landscape");
     await fetch(`${BASE_URL}/api/agent/jobs/${job2.id}/complete`, {
       method: "POST",
       headers: {

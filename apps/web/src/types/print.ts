@@ -1,5 +1,6 @@
 export type ColorMode = "bw" | "color";
 export type SidesMode = "single" | "double";
+export type OrientationMode = "portrait" | "landscape";
 export type PrinterId = "hp_m208dw" | "epson_l8050";
 
 export type JobStatus =
@@ -65,6 +66,7 @@ export interface PrintJobRecord {
   total_print_pages: number;
   color_mode: ColorMode;
   sides: SidesMode;
+  orientation: OrientationMode;
   target_printer: PrinterId;
   requires_approval: boolean;
   approved_by: string | null;

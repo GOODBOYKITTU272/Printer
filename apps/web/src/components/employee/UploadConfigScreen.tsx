@@ -35,7 +35,12 @@ import {
   readFileAsDataUrl,
   renderPdfPageToDataUrl,
 } from "@/lib/pdf-preview";
-import type { ColorMode, SidesMode, SystemStatusResponse } from "@/types/print";
+import type {
+  ColorMode,
+  OrientationMode,
+  SidesMode,
+  SystemStatusResponse,
+} from "@/types/print";
 
 const DocumentPreviewModal = dynamic(
   () =>
@@ -53,6 +58,7 @@ export interface PreparedDraftState {
   sourcePageCount: number;
   colorMode: ColorMode;
   sides: SidesMode;
+  orientation: OrientationMode;
   copies: number;
   pageRangeInput: string;
   selectedPageCount: number;
@@ -95,6 +101,9 @@ export function UploadConfigScreen({
   );
   const [sides, setSides] = useState<SidesMode>(
     initialDraft?.sides || "double"
+  );
+  const [orientation, setOrientation] = useState<OrientationMode>(
+    initialDraft?.orientation || "portrait"
   );
   const [copies, setCopies] = useState(initialDraft?.copies || 1);
   const [rangeMode, setRangeMode] = useState<"all" | "custom">(
@@ -253,6 +262,7 @@ export function UploadConfigScreen({
         ...existingDraft,
         colorMode,
         sides: routing.effectiveSides,
+        orientation,
         copies,
         pageRangeInput: rangeMode === "all" ? "all" : customRange,
         selectedPageCount: rangeCheck.count,
@@ -305,6 +315,7 @@ export function UploadConfigScreen({
         sourcePageCount,
         colorMode,
         sides: routing.effectiveSides,
+        orientation,
         copies,
         pageRangeInput: rangeMode === "all" ? "all" : customRange,
         selectedPageCount: rangeCheck.count,
@@ -618,6 +629,19 @@ export function UploadConfigScreen({
                   popups). Switch to Black &amp; White (HP M208dw) for double-sided.
                 </p>
               )}
+            </div>
+
+            {/* Orientation */}
+            <div className="p-3.5 flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold">Orientation</span>
+              <SegmentedToggle
+                value={orientation}
+                onChange={setOrientation}
+                options={[
+                  { value: "portrait", label: "Portrait" },
+                  { value: "landscape", label: "Landscape" },
+                ]}
+              />
             </div>
 
             {/* Copies */}

@@ -35,9 +35,11 @@ def parse_page_range(raw: str, total_pages: int) -> list[int]:
     return sorted(selected)
 
 
-def convert_image_to_a4_pdf(image_path: Path, output_pdf_path: Path) -> int:
+def convert_image_to_a4_pdf(
+    image_path: Path, output_pdf_path: Path, orientation: str = "portrait"
+) -> int:
     """Auto-orient image via EXIF and fit onto a crisp 300-DPI A4 PDF page."""
-    a4_w, a4_h = 2480, 3508  # 300 DPI A4
+    a4_w, a4_h = (3508, 2480) if orientation == "landscape" else (2480, 3508)
     margin = 100
 
     with Image.open(image_path) as img:
@@ -56,11 +58,15 @@ def convert_image_to_a4_pdf(image_path: Path, output_pdf_path: Path) -> int:
 
 
 def prepare_printable_pdf(
-    input_path: Path, file_mime: str, page_range: str, output_pdf_path: Path
+    input_path: Path,
+    file_mime: str,
+    page_range: str,
+    output_pdf_path: Path,
+    orientation: str = "portrait",
 ) -> int:
     """Normalize input document into a sliced, ready-to-print PDF."""
     if file_mime.startswith("image/"):
-        return convert_image_to_a4_pdf(input_path, output_pdf_path)
+        return convert_image_to_a4_pdf(input_path, output_pdf_path, orientation)
 
     reader = PdfReader(str(input_path))
     if reader.is_encrypted:

@@ -19,7 +19,11 @@ class DispatchResult:
 
 
 def build_sumatra_settings(
-    target_printer: str, color_mode: str, sides: str, copies: int
+    target_printer: str,
+    color_mode: str,
+    sides: str,
+    copies: int,
+    orientation: str = "portrait",
 ) -> str:
     """
     Build SumatraPDF -print-settings flags.
@@ -32,6 +36,7 @@ def build_sumatra_settings(
     else:
         parts.append("duplexlong" if sides == "double" else "simplex")
 
+    parts.append("landscape" if orientation == "landscape" else "portrait")
     parts.append("color" if color_mode == "color" else "monochrome")
     return ",".join(parts)
 
@@ -66,6 +71,7 @@ def dispatch_print_job(
     sides: str,
     copies: int,
     expected_pages: int,
+    orientation: str = "portrait",
 ) -> DispatchResult:
     """Send PDF to HP M208dw or Epson L8050 and monitor Windows spooler completion."""
     if platform.system() != "Windows":
@@ -91,7 +97,9 @@ def dispatch_print_job(
     baseline_pages = read_snmp_page_count(printer_ip)
     existing_ids = {str(j.get("Id")) for j in _list_print_jobs(printer_name)}
 
-    settings = build_sumatra_settings(target_printer, color_mode, sides, copies)
+    settings = build_sumatra_settings(
+        target_printer, color_mode, sides, copies, orientation
+    )
     cmd = [
         str(sumatra),
         "-print-to",

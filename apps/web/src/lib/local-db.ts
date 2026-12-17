@@ -74,6 +74,7 @@ export function getLocalSqlite(): DatabaseSync {
       total_print_pages integer not null,
       color_mode text not null,
       sides text not null,
+      orientation text not null default 'portrait',
       target_printer text not null,
       requires_approval integer not null default 0,
       approved_by text,
@@ -137,6 +138,15 @@ export function getLocalSqlite(): DatabaseSync {
       on otp_challenges (email, created_at desc);
   `);
 
+  const jobCols = db.prepare(`pragma table_info(print_jobs)`).all() as Array<{
+    name: string;
+  }>;
+  if (!jobCols.some((c) => c.name === "orientation")) {
+    db.exec(
+      `alter table print_jobs add column orientation text not null default 'portrait'`
+    );
+  }
+
   // Seed default local employees once if employees table is empty
   const cntRow = db.prepare(`select count(*) as cnt from employees`).get() as {
     cnt: number;
@@ -181,6 +191,8 @@ export function mapSqliteJob(row: Record<string, unknown>): PrintJobRecord {
     total_print_pages: Number(row.total_print_pages),
     color_mode: row.color_mode as "bw" | "color",
     sides: row.sides as "single" | "double",
+    orientation:
+      row.orientation === "landscape" ? "landscape" : "portrait",
     target_printer: row.target_printer as "hp_m208dw" | "epson_l8050",
     requires_approval: Boolean(row.requires_approval),
     approved_by: row.approved_by ? String(row.approved_by) : null,

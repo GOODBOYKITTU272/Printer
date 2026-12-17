@@ -184,6 +184,7 @@ export function VerifyPrintScreen({
           idempotencyKey: idempotencyKeyRef.current,
           colorMode: draft.colorMode,
           sides: draft.sides,
+          orientation: draft.orientation,
           copies: draft.copies,
           pageRange: draft.pageRangeInput,
           queueIfOffline: draft.queueIfOffline,
@@ -299,6 +300,9 @@ export function VerifyPrintScreen({
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {draft.sides === "double" ? "Double-sided" : "Single-sided"}
+              </StatusBadge>
+              <StatusBadge tone="neutral">
+                {draft.orientation === "landscape" ? "Landscape" : "Portrait"}
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {draft.normalizedRange === "all"

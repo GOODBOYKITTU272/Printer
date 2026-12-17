@@ -55,6 +55,7 @@ export async function POST(req: Request) {
         colorMode: claimed.color_mode,
         sides:
           claimed.target_printer === "epson_l8050" ? "single" : claimed.sides,
+        orientation: claimed.orientation || "portrait",
         targetPrinter: claimed.target_printer,
         downloadUrl,
       },

@@ -21,6 +21,7 @@ import {
 import type {
   ColorMode,
   JobStatus,
+  OrientationMode,
   PrinterHealth,
   PrinterId,
   PrintJobRecord,
@@ -125,8 +126,8 @@ export async function insertDraftJob(input: CreateDraftInput): Promise<void> {
       `insert into print_jobs (
         id, employee_email, file_name, storage_path, file_mime, file_size_bytes,
         source_page_count, page_range, selected_page_count, copies, total_print_pages,
-        color_mode, sides, target_printer, requires_approval, status, created_at, expires_at
-      ) values (?, '__draft__', ?, ?, ?, ?, ?, 'all', ?, 1, ?, 'bw', 'single', 'hp_m208dw', 0, 'draft', ?, ?)`
+        color_mode, sides, orientation, target_printer, requires_approval, status, created_at, expires_at
+      ) values (?, '__draft__', ?, ?, ?, ?, ?, 'all', ?, 1, ?, 'bw', 'single', 'portrait', 'hp_m208dw', 0, 'draft', ?, ?)`
     ).run(
       input.id,
       input.fileName,
@@ -157,6 +158,7 @@ export async function insertDraftJob(input: CreateDraftInput): Promise<void> {
     total_print_pages: input.sourcePageCount,
     color_mode: "bw",
     sides: "single",
+    orientation: "portrait",
     target_printer: "hp_m208dw",
     requires_approval: false,
     status: "draft",
@@ -221,6 +223,7 @@ export interface SubmitDraftUpdate {
   totalPrintPages: number;
   colorMode: ColorMode;
   sides: SidesMode;
+  orientation: OrientationMode;
   targetPrinter: PrinterId;
   requiresApproval: boolean;
   status: "pending_approval" | "queued";
@@ -237,7 +240,7 @@ export async function submitDraftToJob(
         `update print_jobs
          set idempotency_key = ?, employee_email = ?, employee_id = ?, employee_name = ?,
              source_page_count = ?, page_range = ?, selected_page_count = ?, copies = ?,
-             total_print_pages = ?, color_mode = ?, sides = ?, target_printer = ?,
+             total_print_pages = ?, color_mode = ?, sides = ?, orientation = ?, target_printer = ?,
              requires_approval = ?, status = ?, expires_at = ?
          where id = ? and status = 'draft'
          returning *`
@@ -254,6 +257,7 @@ export async function submitDraftToJob(
         u.totalPrintPages,
         u.colorMode,
         u.sides,
+        u.orientation,
         u.targetPrinter,
         u.requiresApproval ? 1 : 0,
         u.status,
@@ -279,6 +283,7 @@ export async function submitDraftToJob(
       total_print_pages: u.totalPrintPages,
       color_mode: u.colorMode,
       sides: u.sides,
+      orientation: u.orientation,
       target_printer: u.targetPrinter,
       requires_approval: u.requiresApproval,
       status: u.status,
