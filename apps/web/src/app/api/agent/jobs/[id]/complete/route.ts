@@ -1,9 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyBearerSecret } from "@/lib/auth";
-import { completeOrFailJob } from "@/lib/db";
-import { sendPrintIssueEmail, sendPrintReadyEmail } from "@/lib/email";
-import { getAppUrl } from "@/lib/env";
+import { PRINTER_LABELS } from "@/lib/constants";
+import {
+  completeOrFailJob,
+  createPrinterIssue,
+  hasOpenPrinterIssue,
+} from "@/lib/db";
+import {
+  sendPrintIssueEmail,
+  sendPrinterAlertEmail,
+  sendPrintReadyEmail,
+} from "@/lib/email";
+import { getPublicPortalUrl } from "@/lib/env";
 import { appendPrintLog } from "@/lib/sheets";
 
 const CompleteSchema = z.object({
@@ -43,11 +52,32 @@ export async function POST(
 
     await appendPrintLog(updated);
 
-    const appUrl = getAppUrl(req);
+    const appUrl = getPublicPortalUrl(req);
     if (updated.status === "completed") {
       void sendPrintReadyEmail(updated, appUrl);
     } else if (updated.status === "failed") {
       void sendPrintIssueEmail(updated, appUrl);
+      const alreadyOpen = await hasOpenPrinterIssue(
+        updated.target_printer,
+        "offline"
+      );
+      if (!alreadyOpen) {
+        const detail =
+          updated.error_message ||
+          "Printer timed out or stalled mid-job (check paper/power).";
+        await createPrinterIssue({
+          reportedBy: "system-sensor@applywizz.ai",
+          printerId: updated.target_printer,
+          issueType: "offline",
+          description: detail,
+        });
+        void sendPrinterAlertEmail({
+          printerLabel: PRINTER_LABELS[updated.target_printer],
+          issueType: "offline",
+          detail,
+          appUrl,
+        });
+      }
     }
 
     return NextResponse.json({ ok: true });

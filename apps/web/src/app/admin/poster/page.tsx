@@ -82,7 +82,7 @@ export default function AdminPosterPage() {
           {qrError ? (
             <p className="text-sm font-semibold text-[#B91C1C]">{qrError}</p>
           ) : qrDataUrl ? (
-            <div className="inline-block p-4 rounded-3xl border-2 border-[#2C76FF] bg-[#EFFBFF]">
+            <div className="inline-block p-4 rounded-xl border border-[#2563EB] bg-blue-50/40">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={qrDataUrl}

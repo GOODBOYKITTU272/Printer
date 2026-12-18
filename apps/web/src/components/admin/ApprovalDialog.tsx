@@ -123,9 +123,9 @@ export function ApprovalDialog({
               {REJECTION_REASONS.map((r) => (
                 <label
                   key={r}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer ${
                     selectedReason === r
-                      ? "border-[#2C76FF] bg-[#EFFBFF] text-[#0B1D33]"
+                      ? "border-[#2563EB] bg-blue-50/70 text-[#0F172A]"
                       : "border-[#E2E8F0] bg-white text-[#475569]"
                   }`}
                 >

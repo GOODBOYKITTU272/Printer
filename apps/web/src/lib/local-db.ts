@@ -509,8 +509,9 @@ const OUTBOX_PATH = path.join(DATA_DIR, "email_outbox.json");
 export interface OutboxEmailRecord {
   to: string;
   subject: string;
-  kind: "otp" | "print_ready" | "print_issue" | "admin_alert";
+  kind: "otp" | "print_ready" | "print_issue" | "admin_alert" | "printer_alert";
   sentAt: string;
+  ctaHref?: string;
 }
 
 export function recordLocalEmailOutbox(entry: OutboxEmailRecord) {

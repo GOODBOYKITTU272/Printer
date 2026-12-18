@@ -20,7 +20,25 @@ export function getAppUrl(req?: Request): string {
     return `${url.protocol}//${url.host}`;
   }
   if (process.env.NEXT_PUBLIC_APP_URL) {
-    return process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+    return process.env.NEXT_PUBLIC_APP_URL.trim().replace(/\/$/, "");
   }
   return "http://localhost:3000";
+}
+
+/**
+ * Canonical public URL for email links so webhook requests on *.vercel.app still link to https://snap.applywizz.ai.
+ */
+export function getPublicPortalUrl(req?: Request): string {
+  const runtimeOverride = process.env.APP_PUBLIC_URL?.trim();
+  if (runtimeOverride) {
+    return runtimeOverride.replace(/\/$/, "");
+  }
+  const nextPublic = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (
+    nextPublic &&
+    !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(nextPublic)
+  ) {
+    return nextPublic.replace(/\/$/, "");
+  }
+  return getAppUrl(req);
 }

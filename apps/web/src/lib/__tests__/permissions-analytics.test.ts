@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildAnalyticsSummary } from "../analytics.ts";
 import {
+  canApprovePageCount,
   canAssignRole,
   hasUnlimitedPrinting,
   normalizeRole,
@@ -11,7 +12,10 @@ import {
   calculatePhysicalSheets,
   formatRupeesFromPaise,
 } from "../print-cost.ts";
-import { getReportingBounds } from "../reporting-period.ts";
+import {
+  getActiveShiftOperator,
+  getReportingBounds,
+} from "../reporting-period.ts";
 import type { PrintJobRecord } from "../../types/print.ts";
 
 describe("ApplyWizz Snap permissions & cost analytics", () => {
@@ -100,5 +104,37 @@ describe("ApplyWizz Snap permissions & cost analytics", () => {
     assert.equal(summary.kpis.paperSaved, 6);
     assert.equal(summary.kpis.activeEmployees, 1);
     assert.equal(summary.topConsumers[0]?.email, "ramakrishna@applywizz.ai");
+  });
+
+  it("enforces tiered approval limits (<=30 operator, >30 admin only) & IST shift schedule", () => {
+    assert.equal(canApprovePageCount("operator", 11), true);
+    assert.equal(canApprovePageCount("operator", 30), true);
+    assert.equal(canApprovePageCount("operator", 31), false);
+    assert.equal(canApprovePageCount("operations_admin", 80), true);
+    assert.equal(canApprovePageCount("super_admin", 100), true);
+    assert.equal(canApprovePageCount("user", 12), false);
+
+    // Ranjith Morning Shift: 09:00 - 17:00 IST
+    const morning = getActiveShiftOperator(new Date("2026-12-18T11:30:00+05:30"));
+    assert.equal(morning.shift, "morning");
+    assert.equal(morning.email, "ranjithkumar@applywizz.ai");
+
+    // Raju Night Shift: 20:00 - 05:00 IST (tests both late night and after midnight)
+    const nightLate = getActiveShiftOperator(new Date("2026-12-18T22:15:00+05:30"));
+    assert.equal(nightLate.shift, "night");
+    assert.equal(nightLate.email, "raju.devulapally@applywizz.ai");
+
+    const nightEarly = getActiveShiftOperator(new Date("2026-12-18T02:30:00+05:30"));
+    assert.equal(nightEarly.shift, "night");
+    assert.equal(nightEarly.email, "raju.devulapally@applywizz.ai");
+
+    // Gap hours: 17:00 - 19:59 IST and 05:00 - 08:59 IST
+    const eveningGap = getActiveShiftOperator(new Date("2026-12-18T18:30:00+05:30"));
+    assert.equal(eveningGap.shift, null);
+    assert.equal(eveningGap.email, null);
+
+    const dawnGap = getActiveShiftOperator(new Date("2026-12-18T07:15:00+05:30"));
+    assert.equal(dawnGap.shift, null);
+    assert.equal(dawnGap.email, null);
   });
 });

@@ -6,7 +6,7 @@ import {
   Droplet,
   Minus,
   Plus,
-  Sparkles,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Card, SegmentedToggle } from "@/components/ui/Primitives";
 import { AdvancedPrintSettings } from "@/components/employee/AdvancedPrintSettings";
@@ -131,22 +131,22 @@ export function PrintSettingsPanel({
 
   return (
     <div className="space-y-3.5">
-      {/* Smart PDF Precision Advisor */}
+      {/* PDF Page Layout Check */}
       {inspection && (
-        <div className="rounded-2xl border border-[#2C76FF]/30 bg-[#EFFBFF] px-3.5 py-2.5 space-y-1.5 text-xs">
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 space-y-1.5 text-xs">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2 min-w-0">
-              <Sparkles className="w-4 h-4 text-[#2C76FF] shrink-0 mt-0.5" />
+              <SlidersHorizontal className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
               <div className="min-w-0">
-                <div className="font-bold text-[#0B1D33]">
+                <div className="font-semibold text-[#0F172A]">
                   Detected: {inspection.summaryText}
                 </div>
-                <div className="text-[11px] text-[#334155] mt-0.5">
+                <div className="text-xs text-[#475569] mt-0.5">
                   {inspection.paperCategory !== "A4"
-                    ? `Source is ${inspection.paperCategory}, printer tray is A4 — use Fit to Printable Area so edges don't cut off.`
+                    ? `Source is ${inspection.paperCategory}, tray holds A4 — Fit to printable area avoids edge cutoff.`
                     : inspection.mixedOrientations
-                      ? "PDF mixes Portrait & Landscape pages — keep Fit to Printable Area so wide pages auto-scale cleanly."
-                      : "Matches office A4 tray. Fit protects margins; switch to 100% Actual Size for exact forms."}
+                      ? "PDF mixes Portrait and Landscape pages — Fit to printable area auto-scales wide pages."
+                      : "Matches office A4 tray. Fit protects margins; use 100% actual size for exact templates."}
                 </div>
               </div>
             </div>
@@ -154,7 +154,7 @@ export function PrintSettingsPanel({
               <button
                 type="button"
                 onClick={onApplyAdvisorRecommendation}
-                className="px-2.5 py-1 rounded-lg bg-[#2C76FF] hover:bg-[#1D5FE0] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                className="px-2.5 py-1 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium shrink-0 cursor-pointer"
               >
                 Auto-fix
               </button>
@@ -163,28 +163,28 @@ export function PrintSettingsPanel({
         </div>
       )}
 
-      {/* Print Color Mode & Auto Printer Destination */}
+      {/* Print Color Mode & Destination */}
       <section aria-label="Color mode">
-        <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-2">
-          Print Mode &amp; Destination
+        <h2 className="text-xs font-semibold text-[#475569] mb-2">
+          Print mode &amp; printer
         </h2>
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={() => onColorChange("bw")}
-            className={`relative rounded-2xl border-2 p-3 text-left transition cursor-pointer ${
+            className={`relative rounded-xl border p-3 text-left transition-colors duration-150 cursor-pointer ${
               colorMode === "bw"
-                ? "border-[#2C76FF] bg-white shadow-xs"
-                : "border-[#E2E8F0] bg-white/80 hover:border-[#CBD5E1]"
+                ? "border-[#2563EB] bg-blue-50/40"
+                : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
             }`}
           >
             {colorMode === "bw" && (
-              <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#2C76FF] text-white flex items-center justify-center">
-                <Check className="w-3 h-3" />
+              <span className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-[#2563EB] text-white flex items-center justify-center">
+                <Check className="w-2.5 h-2.5" />
               </span>
             )}
-            <Droplet className="w-4 h-4 text-[#1E1E1E] mb-1.5" />
-            <div className="text-sm font-bold text-[#1E1E1E]">
+            <Droplet className="w-4 h-4 text-[#0F172A] mb-1.5" />
+            <div className="text-sm font-semibold text-[#0F172A]">
               Black &amp; White
             </div>
             <div
@@ -208,19 +208,19 @@ export function PrintSettingsPanel({
           <button
             type="button"
             onClick={() => onColorChange("color")}
-            className={`relative rounded-2xl border-2 p-3 text-left transition cursor-pointer ${
+            className={`relative rounded-xl border p-3 text-left transition-colors duration-150 cursor-pointer ${
               colorMode === "color"
-                ? "border-[#2C76FF] bg-white shadow-xs"
-                : "border-[#E2E8F0] bg-white/80 hover:border-[#CBD5E1]"
+                ? "border-[#2563EB] bg-blue-50/40"
+                : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
             }`}
           >
             {colorMode === "color" && (
-              <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#2C76FF] text-white flex items-center justify-center">
-                <Check className="w-3 h-3" />
+              <span className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-[#2563EB] text-white flex items-center justify-center">
+                <Check className="w-2.5 h-2.5" />
               </span>
             )}
-            <Droplet className="w-4 h-4 text-[#2C76FF] mb-1.5" />
-            <div className="text-sm font-bold text-[#1E1E1E]">Color</div>
+            <Droplet className="w-4 h-4 text-[#2563EB] mb-1.5" />
+            <div className="text-sm font-semibold text-[#0F172A]">Color</div>
             <div
               className={`text-[11px] mt-0.5 font-medium ${
                 !hasSystemStatus

@@ -33,7 +33,10 @@ import type {
   ShiftName,
   SidesMode,
 } from "@/types/print";
-import type { CostRates } from "@/lib/print-cost";
+import {
+  calculateEstimatedCostPaise,
+  type CostRates,
+} from "@/lib/print-cost";
 
 export function isLocalMode(): boolean {
   if (process.env.LOCAL_MODE === "true") return true;
@@ -530,6 +533,69 @@ export async function getAdminDashboardLists() {
   };
 }
 
+export async function cancelPendingJobByEmployee(
+  id: string,
+  employeeEmail: string
+): Promise<PrintJobRecord | null> {
+  const completedAt = new Date().toISOString();
+  const normalizedEmail = employeeEmail.toLowerCase();
+
+  if (isLocalMode()) {
+    const db = getLocalSqlite();
+    const row = db
+      .prepare(
+        `update print_jobs
+         set status = 'rejected',
+             decision_by = ?, decision_at = ?, decision_type = 'cancelled',
+             rejection_reason = 'Cancelled by employee', completed_at = ?
+         where id = ? and employee_email = ? and status = 'pending_approval'
+         returning *`
+      )
+      .get(normalizedEmail, completedAt, completedAt, id, normalizedEmail) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    const job = mapSqliteJob(row);
+    if (job.storage_path) {
+      await removeStoredObject(job.storage_path);
+      db.prepare(`update print_jobs set storage_path = null where id = ?`).run(id);
+      job.storage_path = null;
+    }
+    return job;
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("print_jobs")
+    .update({
+      status: "rejected",
+      decision_by: normalizedEmail,
+      decision_at: completedAt,
+      decision_type: "cancelled",
+      rejection_reason: "Cancelled by employee",
+      completed_at: completedAt,
+    })
+    .eq("id", id)
+    .eq("employee_email", normalizedEmail)
+    .eq("status", "pending_approval")
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const cancelled = data as PrintJobRecord;
+  if (cancelled.storage_path) {
+    const deleted = await deleteStorageObject(cancelled.storage_path);
+    if (deleted) {
+      await supabase
+        .from("print_jobs")
+        .update({ storage_path: null })
+        .eq("id", id);
+      cancelled.storage_path = null;
+    }
+  }
+  return cancelled;
+}
+
 export async function approvePendingJob(
   id: string,
   actorEmail = "admin@applywizz.ai"
@@ -775,9 +841,9 @@ export async function getJobQueueStats(
     0
   );
 
-  // Calibrated hardware throughput: HP M208dw (~28 ppm) vs Epson L8050 (~8 ipm)
-  const secPerPage = job.target_printer === "epson_l8050" ? 7.5 : 2.2;
-  const overheadPerJob = job.target_printer === "epson_l8050" ? 5 : 4;
+  // Calibrated hardware throughput: HP M208dw (~28 ppm) vs Epson L8050 high-res color (~5 ppm + warmup)
+  const secPerPage = job.target_printer === "epson_l8050" ? 12 : 2.2;
+  const overheadPerJob = job.target_printer === "epson_l8050" ? 18 : 4;
 
   const etaSeconds = Math.max(
     4,
@@ -1097,6 +1163,39 @@ export async function listRecentPrintLogsForExport(): Promise<PrintJobRecord[]> 
   return (data || []) as PrintJobRecord[];
 }
 
+async function quarantinePrinterOnFailure(
+  printerId: PrinterId,
+  detail: string
+): Promise<void> {
+  const latest = await readLatestAgentState();
+  if (!latest) return;
+
+  const col = printerId === "epson_l8050" ? "epson_status" : "hp_status";
+  const prevHealth =
+    printerId === "epson_l8050" ? latest.epson_status : latest.hp_status;
+  const nextHealth: PrinterHealth = {
+    ...prevHealth,
+    online: false,
+    status: "needs_attention",
+    detail: detail.slice(0, 200),
+  };
+  const nowIso = new Date().toISOString();
+
+  if (isLocalMode()) {
+    getLocalSqlite()
+      .prepare(
+        `update agent_state set ${col} = ?, updated_at = ? where agent_id = ?`
+      )
+      .run(JSON.stringify(nextHealth), nowIso, latest.agent_id);
+    return;
+  }
+
+  await getSupabaseAdmin()
+    .from("agent_state")
+    .update({ [col]: nextHealth, updated_at: nowIso })
+    .eq("agent_id", latest.agent_id);
+}
+
 export async function completeOrFailJob(params: {
   id: string;
   status: "completed" | "failed";
@@ -1114,18 +1213,23 @@ export async function completeOrFailJob(params: {
   }
 
   const completedAt = new Date().toISOString();
+  const nextExpiresAt =
+    params.status === "failed"
+      ? new Date(Date.now() + 15 * 60_000).toISOString()
+      : existing.expires_at;
   const errMsg =
     params.status === "failed"
       ? params.errorMessage || "Printing failed on Windows spooler."
       : null;
 
+  let updated: PrintJobRecord | null = null;
   if (isLocalMode()) {
     const db = getLocalSqlite();
     const row = db
       .prepare(
         `update print_jobs
          set status = ?, storage_path = ?, windows_job_id = ?, confirmed_pages = ?,
-             error_message = ?, completed_at = ?
+             error_message = ?, completed_at = ?, expires_at = ?
          where id = ?
          returning *`
       )
@@ -1136,27 +1240,230 @@ export async function completeOrFailJob(params: {
         params.confirmedPages ?? existing.confirmed_pages,
         errMsg,
         completedAt,
+        nextExpiresAt,
         params.id
       ) as Record<string, unknown> | undefined;
-    return row ? mapSqliteJob(row) : null;
+    updated = row ? mapSqliteJob(row) : null;
+  } else {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from("print_jobs")
+      .update({
+        status: params.status,
+        storage_path: nextStoragePath,
+        windows_job_id: params.windowsJobId ?? existing.windows_job_id,
+        confirmed_pages: params.confirmedPages ?? existing.confirmed_pages,
+        error_message: errMsg,
+        completed_at: completedAt,
+        expires_at: nextExpiresAt,
+      })
+      .eq("id", params.id)
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message || "Complete failed");
+    updated = data as PrintJobRecord;
+  }
+
+  if (params.status === "failed" && errMsg) {
+    await quarantinePrinterOnFailure(existing.target_printer, errMsg);
+  }
+  return updated;
+}
+
+export async function retryFailedJob(params: {
+  jobId: string;
+  employeeEmail: string;
+  fallbackToHpBw?: boolean;
+}): Promise<
+  | { ok: true; job: PrintJobRecord }
+  | { ok: false; status: number; error: string }
+> {
+  const existing = await findJobById(params.jobId, params.employeeEmail);
+  if (!existing) {
+    return { ok: false, status: 404, error: "Print job not found." };
+  }
+  if (existing.status !== "failed") {
+    return {
+      ok: false,
+      status: 409,
+      error: "Only failed jobs can be retried.",
+    };
+  }
+  if (!existing.storage_path) {
+    return {
+      ok: false,
+      status: 409,
+      error: "This job was already retried or its file was purged.",
+    };
+  }
+  if (new Date(existing.expires_at).getTime() <= Date.now()) {
+    await removeStoredObject(existing.storage_path);
+    if (isLocalMode()) {
+      getLocalSqlite()
+        .prepare(`update print_jobs set storage_path = null where id = ?`)
+        .run(existing.id);
+    } else {
+      await getSupabaseAdmin()
+        .from("print_jobs")
+        .update({ storage_path: null })
+        .eq("id", existing.id);
+    }
+    return {
+      ok: false,
+      status: 410,
+      error: "The 15-minute retry window expired and the file was removed for privacy.",
+    };
+  }
+
+  const nextId = crypto.randomUUID();
+  const nextPrinter: PrinterId = params.fallbackToHpBw
+    ? "hp_m208dw"
+    : existing.target_printer;
+  const nextColor: ColorMode = params.fallbackToHpBw
+    ? "bw"
+    : existing.color_mode;
+  const nextExpiresAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+  const rates = await getCostSettings();
+  const nextCost = calculateEstimatedCostPaise({
+    totalPrintPages: existing.total_print_pages,
+    sheetCount: existing.sheet_count ?? existing.total_print_pages,
+    colorMode: nextColor,
+    rates,
+  });
+
+  if (isLocalMode()) {
+    const db = getLocalSqlite();
+    const claimed = db
+      .prepare(
+        `update print_jobs set storage_path = null
+         where id = ? and status = 'failed' and storage_path is not null`
+      )
+      .run(existing.id);
+    if (Number(claimed.changes || 0) === 0) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Retry already submitted or file removed.",
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const row = db
+      .prepare(
+        `insert into print_jobs (
+          id, idempotency_key, employee_email, employee_id, employee_name,
+          file_name, storage_path, file_mime, file_size_bytes,
+          source_page_count, page_range, selected_page_count, copies, total_print_pages,
+          color_mode, sides, orientation, pages_per_sheet, margins, scale_mode,
+          scale_percent, duplex_edge, collate_copies, reverse_order, detected_paper_size,
+          target_printer, requires_approval, approved_by, approved_at, request_reason,
+          sheet_count, estimated_cost_paise, status, created_at, expires_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+        returning *`
+      )
+      .get(
+        nextId,
+        `retry-${existing.id}-${nextId.slice(0, 8)}`,
+        existing.employee_email,
+        existing.employee_id,
+        existing.employee_name,
+        existing.file_name,
+        existing.storage_path,
+        existing.file_mime,
+        existing.file_size_bytes,
+        existing.source_page_count,
+        existing.page_range,
+        existing.selected_page_count,
+        existing.copies,
+        existing.total_print_pages,
+        nextColor,
+        existing.sides,
+        existing.orientation || "portrait",
+        existing.pages_per_sheet ?? 1,
+        existing.margins ?? "default",
+        existing.scale_mode ?? "fit",
+        existing.scale_percent ?? 100,
+        existing.duplex_edge ?? "long",
+        existing.collate_copies === false ? 0 : 1,
+        existing.reverse_order ? 1 : 0,
+        existing.detected_paper_size ?? null,
+        nextPrinter,
+        existing.requires_approval ? 1 : 0,
+        existing.approved_by,
+        existing.approved_at,
+        existing.request_reason ?? null,
+        existing.sheet_count ?? null,
+        nextCost,
+        nowIso,
+        nextExpiresAt
+      ) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      return { ok: false, status: 500, error: "Could not enqueue retry job." };
+    }
+    return { ok: true, job: mapSqliteJob(row) };
   }
 
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
+  const { data: claimedRows, error: claimErr } = await supabase
     .from("print_jobs")
-    .update({
-      status: params.status,
-      storage_path: nextStoragePath,
-      windows_job_id: params.windowsJobId ?? existing.windows_job_id,
-      confirmed_pages: params.confirmedPages ?? existing.confirmed_pages,
-      error_message: errMsg,
-      completed_at: completedAt,
+    .update({ storage_path: null })
+    .eq("id", existing.id)
+    .eq("status", "failed")
+    .not("storage_path", "is", null)
+    .select("id");
+  if (claimErr || !claimedRows || claimedRows.length === 0) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Retry already submitted or file removed.",
+    };
+  }
+
+  const { data: inserted, error: insertErr } = await supabase
+    .from("print_jobs")
+    .insert({
+      id: nextId,
+      idempotency_key: `retry-${existing.id}-${nextId.slice(0, 8)}`,
+      employee_email: existing.employee_email,
+      employee_id: existing.employee_id,
+      employee_name: existing.employee_name,
+      file_name: existing.file_name,
+      storage_path: existing.storage_path,
+      file_mime: existing.file_mime,
+      file_size_bytes: existing.file_size_bytes,
+      source_page_count: existing.source_page_count,
+      page_range: existing.page_range,
+      selected_page_count: existing.selected_page_count,
+      copies: existing.copies,
+      total_print_pages: existing.total_print_pages,
+      color_mode: nextColor,
+      sides: existing.sides,
+      orientation: existing.orientation || "portrait",
+      pages_per_sheet: existing.pages_per_sheet ?? 1,
+      margins: existing.margins ?? "default",
+      scale_mode: existing.scale_mode ?? "fit",
+      scale_percent: existing.scale_percent ?? 100,
+      duplex_edge: existing.duplex_edge ?? "long",
+      collate_copies: existing.collate_copies ?? true,
+      reverse_order: existing.reverse_order ?? false,
+      detected_paper_size: existing.detected_paper_size ?? null,
+      target_printer: nextPrinter,
+      requires_approval: existing.requires_approval,
+      approved_by: existing.approved_by,
+      approved_at: existing.approved_at,
+      request_reason: existing.request_reason ?? null,
+      sheet_count: existing.sheet_count ?? null,
+      estimated_cost_paise: nextCost,
+      status: "queued",
+      expires_at: nextExpiresAt,
     })
-    .eq("id", params.id)
     .select("*")
     .single();
-  if (error || !data) throw new Error(error?.message || "Complete failed");
-  return data as PrintJobRecord;
+  if (insertErr || !inserted) {
+    throw new Error(insertErr?.message || "Failed to enqueue retry job");
+  }
+  return { ok: true, job: inserted as PrintJobRecord };
 }
 
 export async function markJobLoggedToSheet(id: string): Promise<void> {
@@ -1177,8 +1484,16 @@ export async function upsertAgentHeartbeat(params: {
   pcName: string;
   hp: PrinterHealth;
   epson: PrinterHealth;
-}): Promise<string> {
+}): Promise<{
+  serverTime: string;
+  prevHp: PrinterHealth | null;
+  prevEpson: PrinterHealth | null;
+}> {
+  const previous = await readLatestAgentState();
+  const prevHp = previous?.hp_status ?? null;
+  const prevEpson = previous?.epson_status ?? null;
   const nowIso = new Date().toISOString();
+
   if (isLocalMode()) {
     const db = getLocalSqlite();
     db.prepare(
@@ -1199,7 +1514,7 @@ export async function upsertAgentHeartbeat(params: {
       DEFAULT_APPROVAL_PAGE_THRESHOLD,
       nowIso
     );
-    return nowIso;
+    return { serverTime: nowIso, prevHp, prevEpson };
   }
 
   const supabase = getSupabaseAdmin();
@@ -1215,7 +1530,7 @@ export async function upsertAgentHeartbeat(params: {
     { onConflict: "agent_id" }
   );
   if (error) throw new Error(error.message);
-  return nowIso;
+  return { serverTime: nowIso, prevHp, prevEpson };
 }
 
 export async function readLatestAgentState() {
@@ -1650,6 +1965,31 @@ export async function listPrinterIssues(
     .order("created_at", { ascending: false })
     .limit(limit);
   return (data || []) as PrinterIssueRecord[];
+}
+
+export async function hasOpenPrinterIssue(
+  printerId: PrinterId | "general",
+  issueType: PrinterIssueRecord["issue_type"]
+): Promise<boolean> {
+  if (isLocalMode()) {
+    const row = getLocalSqlite()
+      .prepare(
+        `select 1 from printer_issues
+         where printer_id = ? and issue_type = ? and status in ('open', 'acknowledged')
+         limit 1`
+      )
+      .get(printerId, issueType);
+    return Boolean(row);
+  }
+
+  const { data } = await getSupabaseAdmin()
+    .from("printer_issues")
+    .select("id")
+    .eq("printer_id", printerId)
+    .eq("issue_type", issueType)
+    .in("status", ["open", "acknowledged"])
+    .limit(1);
+  return Boolean(data && data.length > 0);
 }
 
 export async function createPrinterIssue(input: {

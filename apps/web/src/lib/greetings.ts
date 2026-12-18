@@ -51,57 +51,57 @@ export function getTimeBasedPrintMessage(
   const bank: Record<DaySlot, Array<Omit<TimeGreeting, "slot">>> = {
     morning: [
       {
-        subject: `☕ Good morning, ${firstName}! Your print is ready at ${printerName}`,
-        headline: `Good morning, ${firstName}!`,
-        message: `Fresh off the press — grab your morning coffee and pick up your pages from ${printerName}.`,
+        subject: `Morning print ready for ${firstName} — ${printerName}`,
+        headline: `Good morning, ${firstName}`,
+        message: `Your pages have finished printing and are ready to collect at ${printerName}.`,
       },
       {
-        subject: `☀️ Morning print ready, ${firstName} — ${printerName}`,
-        headline: `Starting strong, ${firstName}!`,
-        message: `Your printout is stacked and ready at ${printerName}. Have an awesome morning!`,
+        subject: `Print ready for pickup, ${firstName} (${printerName})`,
+        headline: `Ready for pickup, ${firstName}`,
+        message: `Your document is printed and stacked at ${printerName}.`,
       },
     ],
     lunch: [
       {
-        subject: `🍱 Lunchtime pickup, ${firstName}! Print ready at ${printerName}`,
-        headline: `Happy lunch break, ${firstName}!`,
-        message: `Quick stop before lunch — your pages are printed and waiting at ${printerName}.`,
+        subject: `Lunchtime print ready for ${firstName} — ${printerName}`,
+        headline: `Ready before lunch, ${firstName}`,
+        message: `Your pages finished printing at ${printerName}. Pick them up on your way out.`,
       },
       {
-        subject: `😋 Faster than lunch delivery, ${firstName} — ${printerName}`,
-        headline: `Lunchtime victory, ${firstName}!`,
-        message: `Your document finished printing at ${printerName}. Grab it whenever you head out!`,
+        subject: `Lunch-hour pickup ready, ${firstName} (${printerName})`,
+        headline: `Print completed, ${firstName}`,
+        message: `Your document is printed and waiting at ${printerName}.`,
       },
     ],
     afternoon: [
       {
-        subject: `⚡ Afternoon pickup, ${firstName}! Ready at ${printerName}`,
-        headline: `Quick stretch break, ${firstName}!`,
-        message: `Your crisp pages just landed at ${printerName} — ready whenever you are.`,
+        subject: `Afternoon print ready for ${firstName} — ${printerName}`,
+        headline: `Good afternoon, ${firstName}`,
+        message: `Your printout is complete and ready to collect at ${printerName}.`,
       },
       {
-        subject: `✨ Print ready at ${printerName}, ${firstName}!`,
-        headline: `Looking sharp, ${firstName}!`,
-        message: `All printed and waiting for you at ${printerName}. Keep crushing the afternoon!`,
+        subject: `Print ready at ${printerName} for ${firstName}`,
+        headline: `Ready at ${printerName}, ${firstName}`,
+        message: `Your document has finished printing and is waiting at ${printerName}.`,
       },
     ],
     evening: [
       {
-        subject: `🌆 Evening print ready, ${firstName} — ${printerName}`,
-        headline: `Smooth finish, ${firstName}!`,
-        message: `One less thing before wrap-up — your pages are ready to collect at ${printerName}.`,
+        subject: `Evening print ready for ${firstName} — ${printerName}`,
+        headline: `Ready for pickup, ${firstName}`,
+        message: `Your pages are printed and waiting at ${printerName} before you head out.`,
       },
       {
-        subject: `🎉 Ready for pickup, ${firstName} at ${printerName}`,
-        headline: `Almost wrap-up time, ${firstName}!`,
-        message: `Your printout is waiting at ${printerName}. Grab it before heading out for the day!`,
+        subject: `Print completed at ${printerName} for ${firstName}`,
+        headline: `Print ready, ${firstName}`,
+        message: `Your document finished printing at ${printerName}.`,
       },
     ],
     night: [
       {
-        subject: `🦉 Late-night print ready, ${firstName}! (${printerName})`,
-        headline: `Still going strong, ${firstName}!`,
-        message: `Respect the late-night hustle — your printout is waiting neatly at ${printerName}.`,
+        subject: `Late-shift print ready for ${firstName} (${printerName})`,
+        headline: `Print ready, ${firstName}`,
+        message: `Your printout is complete and waiting cleanly at ${printerName}.`,
       },
     ],
   };

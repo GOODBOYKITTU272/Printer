@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import { verifyBearerSecret } from "@/lib/auth";
 import { runExpirySweep } from "@/lib/db";
 import { sendPrintIssueEmail } from "@/lib/email";
-import { getAppUrl } from "@/lib/env";
+import { getPublicPortalUrl } from "@/lib/env";
 import { appendPrintLog } from "@/lib/sheets";
 
 async function runCleanup(req: Request) {
   const { expiredJobs, unloggedJobs } = await runExpirySweep();
-  const appUrl = getAppUrl(req);
+  const appUrl = getPublicPortalUrl(req);
 
   for (const job of expiredJobs) {
     if (job.status === "queued" || job.status === "pending_approval") {

@@ -299,7 +299,11 @@ export function UploadConfigScreen({
       return;
     }
 
-    if (file.size === 0 || file.size > MAX_FILE_BYTES) {
+    if (file.size === 0) {
+      setFileError("Selected file is empty (0 bytes).");
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
       setFileError(`File must be smaller than ${MAX_FILE_MB} MB.`);
       return;
     }
@@ -551,13 +555,9 @@ export function UploadConfigScreen({
   const epsonQueueCount = systemStatus?.epsonQueueCount ?? 0;
 
   return (
-    <div
-      className={`min-h-[100dvh] flex flex-col transition-colors ${
-        hasFile ? "bg-[#F5F5F5]" : "bg-[#071221] text-white"
-      }`}
-    >
-      {/* Full-Width Branded ApplyWizz Snap Header */}
-      <header className="sticky top-0 z-20 bg-[#0B1D33] border-b border-[#1A355A] text-white shadow-xs">
+    <div className="min-h-[100dvh] flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+      {/* Branded ApplyWizz Snap Header */}
+      <header className="sticky top-0 z-20 bg-[#0B1D33] border-b border-[#1A355A] text-white">
         <div
           className={`mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2 ${
             hasFile ? "max-w-5xl" : "max-w-7xl"
@@ -565,15 +565,17 @@ export function UploadConfigScreen({
         >
           <ApplyWizzLogo dark subtitle="SNAP" />
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/history"
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors duration-150"
             >
-              <History className="w-3.5 h-3.5 text-[#29FE29]" />
+              <History className="w-3.5 h-3.5 text-slate-300" />
               My Prints
             </Link>
-            <span className="text-xs font-medium text-white/75">1/2</span>
+            <span className="text-xs font-medium text-white/70 tabular-nums">
+              1/2
+            </span>
           </div>
         </div>
       </header>
@@ -581,7 +583,7 @@ export function UploadConfigScreen({
       {/* Scrollable Body */}
       <main
         className={`flex-1 w-full mx-auto px-4 md:px-8 py-5 md:py-7 space-y-4 ${
-          hasFile ? "max-w-5xl" : "max-w-7xl"
+          hasFile ? "max-w-5xl pb-24" : "max-w-7xl"
         }`}
       >
         {/* Immediate Printer Status (when configuring uploaded file) */}
@@ -622,10 +624,10 @@ export function UploadConfigScreen({
               </label>
             </div>
           ) : (
-            <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-[#1E1E1E]">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#29FE29] ring-2 ring-[#29FE29]/30" />
-                Printers Ready on ITS-WIFI • A4 Tray Loaded
+            <div className="rounded-xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-medium text-[#0F172A]">
+                <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                Printers ready on ITS-WIFI • A4 tray
               </div>
               {(hpQueueCount > 0 || epsonQueueCount > 0) && (
                 <StatusBadge tone="primary">
@@ -670,21 +672,21 @@ export function UploadConfigScreen({
           /* Chrome / Windows Ctrl+P Split Dialog Layout */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left Pane: File Strip + Live A4 Paper Canvas */}
-            <div className="lg:col-span-7 lg:sticky lg:top-16 space-y-3">
+            <div className="min-w-0 lg:col-span-7 lg:sticky lg:top-16 space-y-3">
               <Card className="p-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#EFFBFF] text-[#2C76FF] flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                     {fileMime === "application/pdf" ? (
-                      <FileText className="w-5 h-5" />
+                      <FileText className="w-4 h-4" />
                     ) : (
-                      <ImageIcon className="w-5 h-5" />
+                      <ImageIcon className="w-4 h-4" />
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold truncate text-[#1E1E1E]">
+                    <div className="text-sm font-semibold truncate text-[#0F172A]">
                       {fileName}
                     </div>
-                    <div className="text-xs text-[#64748B]">
+                    <div className="text-xs text-[#64748B] tabular-nums">
                       {sourcePageCount}{" "}
                       {sourcePageCount === 1 ? "page" : "pages"} •{" "}
                       {(fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
@@ -697,15 +699,15 @@ export function UploadConfigScreen({
                   <button
                     type="button"
                     onClick={() => setPreviewOpen(true)}
-                    className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-full bg-[#F8FAFC] hover:bg-[#EFFBFF] border border-[#E2E8F0] text-xs font-bold text-[#1E1E1E] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-xs font-medium text-[#0F172A] cursor-pointer transition-colors duration-150"
                   >
-                    <Eye className="w-3.5 h-3.5 text-[#2C76FF]" />
+                    <Eye className="w-3.5 h-3.5 text-[#2563EB]" />
                     Inspect
                   </button>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[34px] px-3 text-xs font-bold text-[#2C76FF] cursor-pointer rounded-full hover:bg-[#EFFBFF]"
+                    className="h-8 px-3 text-xs font-medium text-[#2563EB] cursor-pointer rounded-lg hover:bg-blue-50 transition-colors duration-150"
                   >
                     Change
                   </button>
@@ -745,7 +747,7 @@ export function UploadConfigScreen({
             </div>
 
             {/* Right Pane: Windows Print Controls + Advanced Settings */}
-            <div className="lg:col-span-5 space-y-3.5">
+            <div className="min-w-0 lg:col-span-5 space-y-3.5">
               <PrintSettingsPanel
                 fileMime={fileMime}
                 sourcePageCount={sourcePageCount}
@@ -796,12 +798,13 @@ export function UploadConfigScreen({
 
               {/* > 10 Pages Admin Approval Notice */}
               {rangeCheck.ok && routing.requiresApproval && (
-                <div className="rounded-2xl bg-[#FFDE59]/40 border border-[#FFDE59] p-3.5 flex items-start gap-2.5 text-xs text-[#1E1E1E]">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div>
-                    <strong>Admin approval required:</strong> Total output is{" "}
-                    <strong>{routing.totalPrintPages} pages</strong> (&gt;{" "}
-                    {threshold} pages). It will print once approved by Admin.
+                    <strong className="font-semibold">Admin approval required:</strong>{" "}
+                    Total output is{" "}
+                    <strong className="tabular-nums">{routing.totalPrintPages} pages</strong> (&gt;{" "}
+                    {threshold} pages). It prints once approved.
                   </div>
                 </div>
               )}

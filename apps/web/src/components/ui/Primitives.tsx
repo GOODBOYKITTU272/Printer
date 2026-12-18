@@ -13,15 +13,15 @@ export function Button({
   ...props
 }: ButtonProps) {
   const base =
-    "inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full text-sm font-semibold transition active:scale-[0.99] disabled:opacity-50 disabled:pointer-events-none cursor-pointer";
+    "inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium transition-colors duration-150 disabled:opacity-50 disabled:pointer-events-none cursor-pointer";
 
   const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
-    primary: "bg-[#2C76FF] text-white hover:bg-[#1D63EB] shadow-sm",
-    green: "bg-[#29FE29] text-[#1E1E1E] hover:bg-[#22E522] shadow-sm",
+    primary: "bg-[#2563EB] text-white hover:bg-[#1D4ED8]",
+    green: "bg-[#15803D] text-white hover:bg-[#166534]",
     secondary:
-      "bg-white text-[#1E1E1E] border border-[#E2E8F0] hover:bg-[#F5F5F5]",
-    danger: "bg-[#FF5C5C] text-white hover:bg-[#E84848]",
-    ghost: "bg-transparent text-[#475569] hover:bg-[#F5F5F5]",
+      "bg-white text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F8FAFC]",
+    danger: "bg-[#DC2626] text-white hover:bg-[#B91C1C]",
+    ghost: "bg-transparent text-[#475569] hover:bg-[#F1F5F9]",
   };
 
   return (
@@ -43,7 +43,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`bg-white border border-[#E2E8F0] rounded-2xl p-4 ${className}`}
+      className={`bg-white border border-[#E2E8F0] rounded-xl p-4 ${className}`}
     >
       {children}
     </div>
@@ -58,15 +58,15 @@ export function StatusBadge({
   children: React.ReactNode;
 }) {
   const tones = {
-    success: "bg-[#29FE29]/25 text-[#1E1E1E] border border-[#29FE29]",
-    warning: "bg-[#FFDE59]/50 text-[#1E1E1E] border border-[#FFDE59]",
-    error: "bg-[#FF5C5C]/15 text-[#B91C1C] border border-[#FF5C5C]/40",
-    neutral: "bg-[#F5F5F5] text-[#475569] border border-[#E2E8F0]",
-    primary: "bg-[#EFFBFF] text-[#2C76FF] border border-[#2C76FF]/30",
+    success: "bg-emerald-50 text-emerald-700 border border-emerald-200",
+    warning: "bg-amber-50 text-amber-800 border border-amber-200",
+    error: "bg-red-50 text-red-700 border border-red-200",
+    neutral: "bg-slate-100 text-slate-600 border border-slate-200",
+    primary: "bg-blue-50 text-blue-700 border border-blue-200",
   };
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${tones[tone]}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium tabular-nums ${tones[tone]}`}
     >
       {children}
     </span>
@@ -86,7 +86,7 @@ export function SegmentedToggle<T extends string>({
 }) {
   return (
     <div
-      className={`inline-flex rounded-full bg-[#F5F5F5] p-1 border border-[#E2E8F0] ${
+      className={`inline-flex rounded-lg bg-[#F1F5F9] p-1 border border-[#E2E8F0] ${
         disabled ? "opacity-60 pointer-events-none" : ""
       }`}
     >
@@ -98,10 +98,10 @@ export function SegmentedToggle<T extends string>({
             type="button"
             disabled={disabled}
             onClick={() => onChange(opt.value)}
-            className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+            className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-medium transition-colors duration-150 cursor-pointer ${
               active
-                ? "bg-[#2C76FF] text-white shadow-xs"
-                : "text-[#475569] hover:text-[#1E1E1E]"
+                ? "bg-white text-[#0F172A] border border-[#CBD5E1]"
+                : "text-[#64748B] hover:text-[#0F172A]"
             }`}
           >
             {opt.label}

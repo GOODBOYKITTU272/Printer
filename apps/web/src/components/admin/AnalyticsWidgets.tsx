@@ -20,51 +20,51 @@ export function AnalyticsOverview({
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <Card className="space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-          Pages Printed
+        <div className="text-xs font-medium text-[#64748B]">
+          Pages printed
         </div>
-        <div className="text-2xl font-extrabold text-[#1E1E1E] tabular-nums">
+        <div className="text-2xl font-semibold text-[#0F172A] tabular-nums">
           {kpis.totalPages.toLocaleString("en-IN")}
         </div>
-        <div className="text-xs text-[#64748B]">
-          <strong className="text-[#15803D]">{kpis.completedJobs} jobs</strong>{" "}
+        <div className="text-xs text-[#64748B] tabular-nums">
+          <strong className="font-medium text-emerald-700">{kpis.completedJobs} jobs</strong>{" "}
           • {successRate}% success
         </div>
       </Card>
 
       <Card className="space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-          Estimated Spend
+        <div className="text-xs font-medium text-[#64748B]">
+          Estimated spend
         </div>
-        <div className="text-2xl font-extrabold text-[#1E1E1E] tabular-nums">
+        <div className="text-2xl font-semibold text-[#0F172A] tabular-nums">
           {formatRupeesFromPaise(kpis.estimatedCostPaise)}
         </div>
-        <div className="text-xs text-[#64748B]">
+        <div className="text-xs text-[#64748B] tabular-nums">
           {kpis.bwPages} B&amp;W • {kpis.colorPages} Color
         </div>
       </Card>
 
       <Card className="space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-          Paper Saved (Duplex)
+        <div className="text-xs font-medium text-[#64748B]">
+          Paper saved (duplex)
         </div>
-        <div className="text-2xl font-extrabold text-[#15803D] tabular-nums">
+        <div className="text-2xl font-semibold text-emerald-700 tabular-nums">
           {kpis.paperSaved} sheets
         </div>
-        <div className="text-xs text-[#64748B]">
+        <div className="text-xs text-[#64748B] tabular-nums">
           {kpis.sheetsUsed} physical sheets used
         </div>
       </Card>
 
       <Card className="space-y-1">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-          Active Employees
+        <div className="text-xs font-medium text-[#64748B]">
+          Active employees
         </div>
-        <div className="text-2xl font-extrabold text-[#1E1E1E] tabular-nums">
+        <div className="text-2xl font-semibold text-[#0F172A] tabular-nums">
           {kpis.activeEmployees}
         </div>
         <div className="text-xs text-[#64748B]">
-          Peak: <strong>{analytics.peakPeriodLabel}</strong>
+          Peak: <strong className="font-medium">{analytics.peakPeriodLabel}</strong>
         </div>
       </Card>
     </div>

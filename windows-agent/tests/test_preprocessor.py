@@ -147,3 +147,47 @@ def test_sumatra_settings_precision_and_epson_simplex():
         pre_imposed=True,
     )
     assert imposed_settings.startswith("noscale,paper=A4")
+
+
+def test_small_poster_image_fits_full_a4_width(tmp_path: Path):
+    poster = tmp_path / "poster_864x1152.png"
+    Image.new("RGB", (864, 1152), "navy").save(poster)
+
+    out_fit = tmp_path / "poster_fit.pdf"
+    prepare_printable_pdf(poster, "image/png", "all", out_fit, orientation="portrait", scale_mode="fit")
+    fit_reader = PdfReader(str(out_fit))
+    fit_imgs = list(fit_reader.pages[0].images)
+    assert len(fit_imgs) == 1
+    embedded = fit_imgs[0].image
+    # Full A4 canvas at 300 DPI is 2480x3508; fit mode must upscale 864x1152 onto A4 canvas
+    assert embedded.size == (2480, 3508)
+    # Left edge at x=200 (y=1754) should be navy (dark blue), not white margin!
+    r, g, b = embedded.getpixel((200, 1754))
+    assert b > 80 and r < 40, f"Expected scaled navy poster pixel near margin, got {(r, g, b)}"
+
+    out_shrink = tmp_path / "poster_shrink.pdf"
+    prepare_printable_pdf(poster, "image/png", "all", out_shrink, orientation="portrait", scale_mode="shrink")
+    shrink_reader = PdfReader(str(out_shrink))
+    shrink_imgs = list(shrink_reader.pages[0].images)
+    shrunk = shrink_imgs[0].image
+    # Shrink mode must NOT stretch small 864x1152 image outward to x=200
+    assert shrunk.getpixel((200, 1754)) == (255, 255, 255)
+
+
+def test_image_fit_with_nup_imposition(tmp_path: Path):
+    poster = tmp_path / "poster_864x1152.png"
+    Image.new("RGB", (864, 1152), "teal").save(poster)
+    out_2up = tmp_path / "poster_2up.pdf"
+    sheets, pre_imposed = prepare_printable_pdf(
+        poster,
+        "image/png",
+        "all",
+        out_2up,
+        orientation="landscape",
+        pages_per_sheet=2,
+        margins="minimum",
+        scale_mode="fit",
+    )
+    assert sheets == 1
+    assert pre_imposed is True
+    assert len(PdfReader(str(out_2up)).pages) == 1

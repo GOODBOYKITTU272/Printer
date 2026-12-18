@@ -46,7 +46,7 @@ export function WorkEmailInput({
   const displayValue = toEmailPrefix(value);
 
   return (
-    <div className="min-w-0 flex-1 min-h-[44px] flex items-stretch rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] focus-within:border-[#2C76FF] overflow-hidden">
+    <div className="min-w-0 flex-1 min-h-[42px] flex items-stretch rounded-lg border border-[#CBD5E1] bg-white focus-within:border-[#2563EB] overflow-hidden">
       <input
         id={id}
         type="text"
@@ -65,9 +65,9 @@ export function WorkEmailInput({
           }
         }}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent px-3.5 py-2 text-base text-[#1E1E1E] focus:outline-none"
+        className="min-w-0 flex-1 bg-transparent px-2.5 py-2 text-base text-[#0F172A] focus:outline-none"
       />
-      <span className="inline-flex items-center px-3 bg-[#E2E8F0]/60 border-l border-[#E2E8F0] text-xs font-semibold text-[#475569] select-none shrink-0">
+      <span className="inline-flex items-center px-2 bg-[#F8FAFC] border-l border-[#E2E8F0] text-xs font-medium text-[#475569] select-none shrink-0">
         @{ALLOWED_EMAIL_DOMAIN}
       </span>
     </div>

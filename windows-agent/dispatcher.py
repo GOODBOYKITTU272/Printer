@@ -7,7 +7,27 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from config import AgentConfig
-from printer_health import NO_WINDOW_FLAG, read_snmp_page_count
+from printer_health import (
+    NO_WINDOW_FLAG,
+    decode_printer_flags,
+    read_snmp_error_bits,
+    read_snmp_page_count,
+    tcp_probe,
+)
+
+HANDSHAKE_TIMEOUT_SECONDS = 25.0
+
+
+def evaluate_spooler_wait(
+    saw_job: bool,
+    elapsed_seconds: float,
+    printer_reachable: bool,
+    handshake_timeout_seconds: float = HANDSHAKE_TIMEOUT_SECONDS,
+) -> str | None:
+    """Fail fast when a printer refuses to accept/acknowledge a job beyond handshake timeout."""
+    if not saw_job and not printer_reachable and elapsed_seconds >= handshake_timeout_seconds:
+        return "Printer did not respond on ITS-WIFI within 25s (check power or sleep state)."
+    return None
 
 
 @dataclass
@@ -147,13 +167,15 @@ def dispatch_print_job(
             error_message=f"Print engine failed: {proc.stderr.strip() or proc.returncode}",
         )
 
-    # Watch Windows spooler queue until job clears or errors out
+    # Watch Windows spooler queue until job clears or hardware stalls
     start_time = time.monotonic()
     deadline = start_time + cfg.spooler_timeout_seconds
     tracked_job_id: str | None = None
     saw_job = False
+    last_hw_check = 0.0
 
     while time.monotonic() < deadline:
+        elapsed = time.monotonic() - start_time
         jobs = _list_print_jobs(printer_name)
         new_jobs = [j for j in jobs if str(j.get("Id")) not in existing_ids]
 
@@ -172,9 +194,34 @@ def dispatch_print_job(
                     windows_job_id=tracked_job_id,
                     error_message=f"{printer_name} stalled: {matching[0].get('JobStatus')}",
                 )
-        elif not jobs and (time.monotonic() - start_time) > 4:
+        elif not jobs and elapsed > 4:
             # Fast spooler already flushed job before first poll
             break
+
+        # Periodic live hardware handshake & SNMP check (every 5s) so dead/empty printers fail fast
+        if printer_ip and (elapsed - last_hw_check) >= 5.0:
+            last_hw_check = elapsed
+            reachable = tcp_probe(printer_ip, timeout=1.0)
+            handshake_err = evaluate_spooler_wait(
+                saw_job=saw_job,
+                elapsed_seconds=elapsed,
+                printer_reachable=reachable,
+            )
+            if handshake_err:
+                return DispatchResult(
+                    success=False,
+                    windows_job_id=tracked_job_id,
+                    error_message=f"{printer_name}: {handshake_err}",
+                )
+            snmp_bits = read_snmp_error_bits(printer_ip)
+            if snmp_bits:
+                flags = decode_printer_flags("Normal", snmp_error_bits=snmp_bits)
+                if not flags["online"]:
+                    return DispatchResult(
+                        success=False,
+                        windows_job_id=tracked_job_id,
+                        error_message=f"{printer_name}: {flags['detail']}",
+                    )
 
         time.sleep(1.0)
 

@@ -14,6 +14,12 @@ export const MAX_COPIES = 20;
 export const DEFAULT_APPROVAL_PAGE_THRESHOLD = Number(
   process.env.APPROVAL_PAGE_THRESHOLD || 10
 );
+export const OPERATOR_APPROVAL_LIMIT_PAGES = 30;
+export const OPERATIONS_MANAGER_EMAIL = (
+  process.env.ADMIN_ALERT_EMAIL || "manishareddy@applywizz.ai"
+).toLowerCase();
+export const MORNING_OPERATOR_EMAIL = "ranjithkumar@applywizz.ai";
+export const NIGHT_OPERATOR_EMAIL = "raju.devulapally@applywizz.ai";
 export const ALLOWED_EMAIL_DOMAIN = (
   process.env.ALLOWED_EMAIL_DOMAIN || "applywizz.ai"
 ).toLowerCase();

@@ -144,7 +144,7 @@ export function DocumentPreviewModal({
                 transform: `scale(${zoom})`,
                 transformOrigin: "center center",
               }}
-              className={`max-h-[40dvh] w-auto rounded-xl border border-[#E2E8F0] bg-white shadow-sm transition-transform ${
+              className={`max-h-[40dvh] w-auto rounded-lg border border-[#E2E8F0] bg-white transition-transform duration-150 ${
                 colorMode === "bw" ? "grayscale contrast-110" : ""
               } ${!isIncluded ? "opacity-45" : ""}`}
             />
@@ -157,7 +157,7 @@ export function DocumentPreviewModal({
               type="button"
               disabled={currentPage <= 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-full border border-[#E2E8F0] bg-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 h-9 px-3 rounded-lg border border-[#E2E8F0] bg-white text-xs font-medium disabled:opacity-40 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
               Prev

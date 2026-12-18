@@ -218,6 +218,12 @@ def main() -> int:
     lock_path = cfg.temp_dir / "agent.lock"
     acquire_instance_lock(lock_path)
 
+    # Clean up any leftover temp files if the Windows PC rebooted mid-job
+    for stale in cfg.temp_dir.glob("*_raw"):
+        stale.unlink(missing_ok=True)
+    for stale in cfg.temp_dir.glob("*_ready*.pdf"):
+        stale.unlink(missing_ok=True)
+
     stop_event = threading.Event()
     hb_thread = threading.Thread(
         target=heartbeat_loop, args=(cfg, stop_event), daemon=True

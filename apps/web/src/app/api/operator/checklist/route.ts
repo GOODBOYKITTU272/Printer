@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveOperatorActor } from "@/lib/auth";
 import { listShiftChecklists, upsertShiftChecklist } from "@/lib/db";
-import { formatDateInOfficeTz } from "@/lib/reporting-period";
+import {
+  formatDateInOfficeTz,
+  getActiveShiftOperator,
+} from "@/lib/reporting-period";
+import { findActiveEmployee } from "@/lib/sheets";
 
 export const dynamic = "force-dynamic";
 
@@ -21,16 +25,19 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const all = await listShiftChecklists(30);
-  const mine =
-    actor.role === "operator"
-      ? all.filter((c) => c.operator_email === actor.email)
-      : all;
+  const [all, emp] = await Promise.all([
+    listShiftChecklists(20),
+    findActiveEmployee(actor.email),
+  ]);
+  const activeShift = getActiveShiftOperator();
 
   return NextResponse.json({
     today: formatDateInOfficeTz(),
-    actor,
-    checklists: mine,
+    actor: {
+      ...actor,
+      shift: emp?.shift ?? activeShift.shift ?? "morning",
+    },
+    checklists: all,
   });
 }
 

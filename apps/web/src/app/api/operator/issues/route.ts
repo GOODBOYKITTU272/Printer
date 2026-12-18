@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAdminActor, resolveOperatorActor } from "@/lib/auth";
+import { PRINTER_LABELS } from "@/lib/constants";
 import {
   createPrinterIssue,
   listPrinterIssues,
   updatePrinterIssueStatus,
 } from "@/lib/db";
+import { sendPrinterAlertEmail } from "@/lib/email";
+import { getPublicPortalUrl } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +56,18 @@ export async function POST(req: Request) {
     printerId: parsed.data.printerId,
     issueType: parsed.data.issueType,
     description: parsed.data.description.trim(),
+  });
+
+  const printerLabel =
+    parsed.data.printerId === "general"
+      ? "Office Paper / General"
+      : PRINTER_LABELS[parsed.data.printerId];
+  void sendPrinterAlertEmail({
+    printerLabel,
+    issueType: parsed.data.issueType,
+    detail: parsed.data.description.trim(),
+    appUrl: getPublicPortalUrl(req),
+    reportedBy: `${actor.name} (${actor.email})`,
   });
 
   return NextResponse.json({ ok: true, issue });

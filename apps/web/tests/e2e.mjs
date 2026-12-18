@@ -111,6 +111,7 @@ async function run() {
         ...process.env,
         LOCAL_MODE: "true",
         NEXT_PUBLIC_APP_URL: BASE_URL,
+        APP_PUBLIC_URL: BASE_URL,
       },
       stdio: ["ignore", "pipe", "pipe"],
     }
@@ -908,7 +909,330 @@ async function run() {
     );
     console.log("22. [PASS] .xlsx/.zip/>25MB rejected cleanly & curly-apostrophe PNG path sanitized");
 
-    console.log("\nALL 22 REAL END-TO-END TESTS PASSED!");
+    // Test 23: Tiered Approvals (Operator 11-30p OK, >30p 403 blocked; Manisha approves >30p) & Email Recipients
+    const d24 = await uploadDraft(pdf12, "Emp_Mid_24p.pdf", 12);
+    const j24Res = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: d24.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        copies: 2,
+        pageRange: "all",
+      }),
+    });
+    const { job: j24 } = await j24Res.json();
+    assert.equal(j24.totalPrintPages, 24);
+    assert.equal(j24.status, "pending_approval");
+
+    const d36 = await uploadDraft(pdf12, "Emp_Large_36p.pdf", 12);
+    const j36Res = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: d36.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        copies: 3,
+        pageRange: "all",
+      }),
+    });
+    const { job: j36 } = await j36Res.json();
+    assert.equal(j36.totalPrintPages, 36);
+    assert.equal(j36.status, "pending_approval");
+
+    // Operator (Ranjith) can see queue counts + approve <=30p, but gets 403 on >30p
+    const opQueueRes = await fetch(`${BASE_URL}/api/operator/queue`, {
+      headers: { Cookie: opUser.cookie },
+    });
+    assert.equal(opQueueRes.status, 200);
+    const opQueue = await opQueueRes.json();
+    assert.ok(opQueue.pendingApprovals.some((j) => j.id === j24.id && j.canApprove === true));
+    assert.ok(opQueue.pendingApprovals.some((j) => j.id === j36.id && j.canApprove === false));
+
+    const opApprove24 = await fetch(`${BASE_URL}/api/admin/jobs/${j24.id}/approve`, {
+      method: "POST",
+      headers: { Cookie: opUser.cookie },
+    });
+    assert.equal(opApprove24.status, 200, "Operator must be allowed to approve 11-30p jobs");
+
+    const opApprove36 = await fetch(`${BASE_URL}/api/admin/jobs/${j36.id}/approve`, {
+      method: "POST",
+      headers: { Cookie: opUser.cookie },
+    });
+    assert.equal(opApprove36.status, 403, "Operator must be blocked from approving >30p jobs");
+
+    const manishaApprove36 = await fetch(`${BASE_URL}/api/admin/jobs/${j36.id}/approve`, {
+      method: "POST",
+      headers: { Cookie: opsAdmin.cookie },
+    });
+    assert.equal(manishaApprove36.status, 200, "Manisha (operations_admin) can approve >30p jobs");
+
+    // Drain queued j24 and j36 cleanly
+    for (const step of [0, 1]) {
+      const cl = await fetch(`${BASE_URL}/api/agent/claim`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${AGENT_KEY}` },
+      });
+      const claimed = (await cl.json()).job;
+      assert.ok(claimed && claimed.id, `Claim step ${step} should return a queued job`);
+      await fetch(`${BASE_URL}/api/agent/jobs/${claimed.id}/complete`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "completed", confirmedPages: claimed.copies }),
+      });
+    }
+
+    const outbox23 = await (await fetch(`${BASE_URL}/api/dev/outbox`)).json();
+    assert.ok(
+      outbox23.emails.some((e) => e.kind === "admin_alert" && e.to.includes("manishareddy@applywizz.ai")),
+      "Approval alert must always include manishareddy@applywizz.ai"
+    );
+    console.log("23. [PASS] Tiered Approvals (Operator <=30p, Manisha >30p) & alert recipients verified");
+
+    // Test 24: Idle Paper-Out Heartbeat Transition -> Auto Issue + Non-Spam Shift Alert
+    const outboxBeforePaper = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails.length;
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "E2E-WIN-PC",
+        hp: { online: false, status: "16", detail: "Out of paper", paperOut: true, jammed: false, pageCount: 150 },
+        epson: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+      }),
+    });
+    const outboxAfterFirstPaper = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails;
+    const firstPaperAlerts = outboxAfterFirstPaper
+      .slice(0, outboxAfterFirstPaper.length - outboxBeforePaper)
+      .filter((e) => e.kind === "printer_alert");
+    assert.ok(
+      firstPaperAlerts.some((e) => e.to === "manishareddy@applywizz.ai"),
+      "Manisha must receive printer_alert on paper-out transition"
+    );
+    assert.ok(
+      firstPaperAlerts.length >= 1 && firstPaperAlerts.length <= 2,
+      "Must notify Manisha (+ active shift operator when on shift)"
+    );
+
+    // Repeat identical paperOut heartbeat (must NOT send duplicate email or duplicate open issue)
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "E2E-WIN-PC",
+        hp: { online: false, status: "16", detail: "Out of paper", paperOut: true, jammed: false, pageCount: 150 },
+        epson: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+      }),
+    });
+    const outboxAfterRepeatPaper = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails;
+    assert.equal(
+      outboxAfterRepeatPaper.length,
+      outboxAfterFirstPaper.length,
+      "Repeated paper-out heartbeats must not send duplicate alert emails"
+    );
+
+    // Restore HP back online
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "E2E-WIN-PC",
+        hp: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false, pageCount: 150 },
+        epson: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+      }),
+    });
+    console.log("24. [PASS] Paper-Out transition logged issue + sent single non-spam shift alert");
+
+    // Test 25: Cross-Shift Operator Handover (Night Raju sees Morning Ranjith's note) + Issue Resolve
+    const nightOp = await loginAsEmployee("raju.devulapally@applywizz.ai");
+    const nightCheckRes = await fetch(`${BASE_URL}/api/operator/checklist`, {
+      headers: { Cookie: nightOp.cookie },
+    });
+    assert.equal(nightCheckRes.status, 200);
+    const nightCheckData = await nightCheckRes.json();
+    assert.ok(
+      nightCheckData.checklists.some((c) => c.operator_email === "ranjithkumar@applywizz.ai"),
+      "Night operator must see Morning operator handover checklist"
+    );
+
+    const opIssuesRes = await fetch(`${BASE_URL}/api/operator/issues`, {
+      headers: { Cookie: nightOp.cookie },
+    });
+    const opIssues = (await opIssuesRes.json()).issues;
+    const openPaperIssue = opIssues.find((i) => i.printer_id === "hp_m208dw" && i.status === "open");
+    assert.ok(openPaperIssue, "Auto paper_out issue must be open");
+    const resolveRes = await fetch(`${BASE_URL}/api/operator/issues`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: nightOp.cookie },
+      body: JSON.stringify({ id: openPaperIssue.id, status: "resolved" }),
+    });
+    assert.equal(resolveRes.status, 200, "Operator must be able to resolve open printer issue");
+    console.log("25. [PASS] Cross-shift handover visibility & Operator issue resolution verified");
+
+    // Test 26: Employee Self-Cancel of Pending Approval Job + File Deletion
+    const cancelDraft = await uploadDraft(pdf12, "Cancel_Test_12p.pdf", 12);
+    const cancelJobRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: cancelDraft.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "bw",
+        sides: "double",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    const { job: cancelJob } = await cancelJobRes.json();
+    assert.equal(cancelJob.status, "pending_approval");
+
+    const doCancelRes = await fetch(`${BASE_URL}/api/jobs/${cancelJob.id}/cancel`, {
+      method: "POST",
+      headers: { Cookie: empCookie },
+    });
+    assert.equal(doCancelRes.status, 200);
+    const { job: cancelledJob } = await doCancelRes.json();
+    assert.equal(cancelledJob.status, "rejected");
+
+    const cancelDb = new DatabaseSync(path.join(DATA_DIR, "applywizz_print.sqlite"));
+    const cancelledRow = cancelDb
+      .prepare(`select status, decision_type, storage_path from print_jobs where id = ?`)
+      .get(cancelJob.id);
+    cancelDb.close();
+    assert.equal(cancelledRow.decision_type, "cancelled");
+    assert.equal(cancelledRow.storage_path, null, "Cancelled job file must be deleted");
+    console.log("26. [PASS] Employee self-cancel on pending_approval + file purge verified");
+
+    // Test 27: Print Timeout Auto-Quarantine, Canonical Link Email & Option A 15-Min Retention
+    const outboxBeforeFail = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails.length;
+    const failPdf = await makePdf(1);
+    const failDraft = await uploadDraft(failPdf, "Poster_Timeout_Check.pdf", 1);
+    const failJobRes = await fetch(`${BASE_URL}/api/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({
+        draftId: failDraft.draftId,
+        idempotencyKey: crypto.randomUUID(),
+        colorMode: "color",
+        sides: "single",
+        copies: 1,
+        pageRange: "all",
+      }),
+    });
+    assert.equal(failJobRes.status, 200);
+    const { job: failJob } = await failJobRes.json();
+
+    // Agent claims and reports hardware timeout
+    const claimFail = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    assert.equal((await claimFail.json()).job.id, failJob.id);
+
+    const completeFail = await fetch(`${BASE_URL}/api/agent/jobs/${failJob.id}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${AGENT_KEY}`,
+        "Content-Type": "application/json",
+        Host: "printer-six-iota.vercel.app",
+      },
+      body: JSON.stringify({
+        status: "failed",
+        errorMessage: "EPSONF02C57 (L8050 Series) timed out waiting for printout (check paper/power).",
+      }),
+    });
+    assert.equal(completeFail.status, 200);
+
+    // Epson must immediately auto-quarantine as needs_attention in /api/system/status
+    const sysAfterFail = await (await fetch(`${BASE_URL}/api/system/status`)).json();
+    assert.equal(sysAfterFail.epson.online, false);
+    assert.equal(sysAfterFail.epson.status, "needs_attention");
+
+    // Failed job must retain storage_path for Option A (~15 min expiry)
+    const failDb = new DatabaseSync(path.join(DATA_DIR, "applywizz_print.sqlite"));
+    const failedRow = failDb
+      .prepare(`select status, storage_path, expires_at from print_jobs where id = ?`)
+      .get(failJob.id);
+    failDb.close();
+    assert.equal(failedRow.status, "failed");
+    assert.ok(failedRow.storage_path, "Failed job must retain storage_path for 15-min retry");
+    const minsLeft = (new Date(failedRow.expires_at).getTime() - Date.now()) / 60_000;
+    assert.ok(minsLeft > 10 && minsLeft <= 16, `Expected ~15 min retention, got ${minsLeft.toFixed(1)}m`);
+
+    // Failure email must point to NEXT_PUBLIC_APP_URL (never host header printer-six-iota.vercel.app)
+    const outboxAfterFail = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails;
+    const newEmails = outboxAfterFail.slice(0, outboxAfterFail.length - outboxBeforeFail);
+    const issueEmail = newEmails.find((e) => e.kind === "print_issue" && e.to === "alex@applywizz.ai");
+    assert.ok(issueEmail, "Employee must receive print_issue email");
+    assert.ok(
+      issueEmail.ctaHref && issueEmail.ctaHref.startsWith(BASE_URL),
+      `Email CTA must prefer NEXT_PUBLIC_APP_URL (${BASE_URL}), got ${issueEmail.ctaHref}`
+    );
+    console.log("27. [PASS] Hardware timeout quarantine, canonical CTA URL & 15-min retention verified");
+
+    // Test 28: Option A One-Click Retry & HP B&W Fallback + Recovery Heartbeat + Final Purge
+    const retryRes = await fetch(`${BASE_URL}/api/jobs/${failJob.id}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({ fallbackToHpBw: true }),
+    });
+    assert.equal(retryRes.status, 201);
+    const { job: retriedJob } = await retryRes.json();
+    assert.equal(retriedJob.targetPrinter, "hp_m208dw");
+    assert.equal(retriedJob.colorMode, "bw");
+    assert.equal(retriedJob.status, "queued");
+
+    // Old failed job can no longer be double-retried once its file moved to the retry job
+    const dupRetry = await fetch(`${BASE_URL}/api/jobs/${failJob.id}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie },
+      body: JSON.stringify({ fallbackToHpBw: false }),
+    });
+    assert.equal(dupRetry.status, 409);
+
+    // Agent claims & finishes fallback job -> deletes file completely; healthy heartbeat clears Epson quarantine
+    const claimRetry = await fetch(`${BASE_URL}/api/agent/claim`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}` },
+    });
+    assert.equal((await claimRetry.json()).job.id, retriedJob.id);
+
+    await fetch(`${BASE_URL}/api/agent/jobs/${retriedJob.id}/complete`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "completed", confirmedPages: 1 }),
+    });
+
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "E2E-WIN-PC",
+        hp: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+        epson: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+      }),
+    });
+
+    const sysRecovered = await (await fetch(`${BASE_URL}/api/system/status`)).json();
+    assert.equal(sysRecovered.epson.online, true);
+
+    const retryDb = new DatabaseSync(path.join(DATA_DIR, "applywizz_print.sqlite"));
+    const completedRetryRow = retryDb
+      .prepare(`select status, storage_path from print_jobs where id = ?`)
+      .get(retriedJob.id);
+    retryDb.close();
+    assert.equal(completedRetryRow.status, "completed");
+    assert.equal(completedRetryRow.storage_path, null, "Retried job file must purge immediately on completion");
+    console.log("28. [PASS] One-click Retry / HP B&W fallback, quarantine clear & zero-retention purge verified");
+
+    console.log("\nALL 28 REAL END-TO-END TESTS PASSED!");
   } catch (err) {
     console.error("\nE2E TEST FAILED:", err);
     console.error("Server logs:\n", serverLogs);

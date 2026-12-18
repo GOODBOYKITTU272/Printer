@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, Loader2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/Primitives";
 import { Dialog } from "@/components/ui/Dialog";
 import { PRINTER_LABELS } from "@/lib/constants";
+import { formatCount } from "@/lib/format";
 import { calculatePhysicalSheets } from "@/lib/print-cost";
 import type { PreparedDraftState } from "@/components/employee/UploadConfigScreen";
 import type { EmployeeSessionInfo } from "@/types/print";
@@ -78,8 +79,8 @@ export function PrintConfirmationDialog({
         ? `${draft.copies} (${draft.collate ? "Collated" : "Uncollated"})`
         : "1",
     ],
-    ["Total output", `${draft.totalPrintPages} pages`],
-    ["Estimated sheets", `${physicalSheets} A4 sheets`],
+    ["Total output", formatCount(draft.totalPrintPages, "page")],
+    ["Estimated sheets", formatCount(physicalSheets, "A4 sheet")],
     ["Estimated wait", `~${etaSeconds} seconds`],
   ];
   if (draft.reverseOrder) {
@@ -95,8 +96,8 @@ export function PrintConfirmationDialog({
     >
       <div className="space-y-4">
         {session.unlimitedPrinting && draft.requiresApproval && (
-          <div className="rounded-2xl bg-[#EFFBFF] border border-[#2C76FF]/30 p-3 flex items-center gap-2.5 text-xs text-[#0B1D33]">
-            <CheckCircle2 className="w-4 h-4 text-[#2C76FF] shrink-0" />
+          <div className="rounded-lg bg-blue-50/70 border border-blue-200 p-3 flex items-center gap-2.5 text-xs text-[#0F172A]">
+            <CheckCircle2 className="w-4 h-4 text-[#2563EB] shrink-0" />
             <span>
               Your account (<strong>{session.designation || "Admin"}</strong>)
               has <strong>approval-free printing access</strong>.
@@ -105,10 +106,10 @@ export function PrintConfirmationDialog({
         )}
 
         {needsApproval && (
-          <div className="rounded-2xl bg-[#FFDE59]/35 border border-[#FFDE59] p-3 flex items-start gap-2.5 text-xs text-[#1E1E1E]">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 flex items-start gap-2.5 text-xs text-amber-950">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
             <div>
-              You are requesting <strong>{draft.totalPrintPages} pages</strong>.
+              You are requesting <strong className="tabular-nums">{formatCount(draft.totalPrintPages, "page")}</strong>.
               Your request will be sent to an ApplyWizz administrator for
               approval (valid 24 hours).
             </div>

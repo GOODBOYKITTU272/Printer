@@ -258,10 +258,10 @@ export default function AdminEmployeesPage() {
                   <button
                     type="button"
                     onClick={() => void handleToggleActive(emp)}
-                    className={`px-3 py-1 rounded-full font-bold cursor-pointer ${
+                    className={`px-3 py-1 rounded-md text-xs font-medium border cursor-pointer ${
                       emp.active
-                        ? "bg-[#29FE29]/25 text-[#15803D]"
-                        : "bg-[#FF5C5C]/20 text-[#B91C1C]"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-red-50 text-red-700 border-red-200"
                     }`}
                   >
                     {emp.active ? "Active" : "Disabled"}

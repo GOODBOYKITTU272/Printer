@@ -11,6 +11,8 @@ import {
   LogOut,
   Mail,
   Plus,
+  RotateCcw,
+  ShieldCheck,
   XCircle,
 } from "lucide-react";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
@@ -20,6 +22,7 @@ import {
   resolveWorkEmail,
 } from "@/components/ui/WorkEmailInput";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
+import { formatCount, formatRemainingMinutes } from "@/lib/format";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { JobStatus, QueueStats } from "@/types/print";
 
@@ -36,6 +39,8 @@ interface HistoryJobItem {
   errorMessage: string | null;
   createdAt: string;
   completedAt: string | null;
+  expiresAt?: string | null;
+  canRetry?: boolean;
   queueStats: QueueStats | null;
   printerOnline: boolean;
 }
@@ -50,6 +55,8 @@ export default function MyPrintsHistoryPage() {
   const [inProgress, setInProgress] = useState<HistoryJobItem[]>([]);
   const [delivered, setDelivered] = useState<HistoryJobItem[]>([]);
   const [undelivered, setUndelivered] = useState<HistoryJobItem[]>([]);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   // Login form state when unauthenticated
   const [emailInput, setEmailInput] = useState("");
@@ -140,6 +147,37 @@ export default function MyPrintsHistoryPage() {
     setUndelivered([]);
   }
 
+  async function handleCancelPending(jobId: string) {
+    setActionMsg(null);
+    const res = await fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" });
+    if (res.ok) {
+      await loadHistory();
+    }
+  }
+
+  async function handleRetryJob(jobId: string, fallbackToHpBw: boolean) {
+    setActionMsg(null);
+    setRetryingJobId(jobId);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fallbackToHpBw }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionMsg(data.error || "Unable to retry job.");
+      } else {
+        setTab("in_progress");
+      }
+      await loadHistory();
+    } catch {
+      setActionMsg("Could not reach server to retry.");
+    } finally {
+      setRetryingJobId(null);
+    }
+  }
+
   const visibleJobs =
     tab === "in_progress"
       ? inProgress
@@ -150,7 +188,7 @@ export default function MyPrintsHistoryPage() {
           : [...inProgress, ...delivered, ...undelivered];
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-[#F5F5F5]">
+    <div className="min-h-[100dvh] flex flex-col bg-[#F8FAFC]">
       <header className="sticky top-0 z-20 bg-[#0B1D33] text-white border-b border-[#1A355A]">
         <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2">
           <Link
@@ -246,7 +284,7 @@ export default function MyPrintsHistoryPage() {
               <span>30-day session active</span>
             </div>
 
-            {/* Status Filter Pills */}
+            {/* Status Filters */}
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {[
                 { key: "all", label: `All (${inProgress.length + delivered.length + undelivered.length})` },
@@ -258,16 +296,22 @@ export default function MyPrintsHistoryPage() {
                   key={t.key}
                   type="button"
                   onClick={() => setTab(t.key as typeof tab)}
-                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer border ${
+                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium tabular-nums cursor-pointer border transition-colors duration-150 ${
                     tab === t.key
-                      ? "bg-[#2C76FF] text-white border-[#2C76FF]"
-                      : "bg-white text-[#475569] border-[#E2E8F0]"
+                      ? "bg-[#2563EB] text-white border-[#2563EB]"
+                      : "bg-white text-[#475569] border-[#E2E8F0] hover:bg-slate-50"
                   }`}
                 >
                   {t.label}
                 </button>
               ))}
             </div>
+
+            {actionMsg && (
+              <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
+                {actionMsg}
+              </p>
+            )}
 
             {visibleJobs.length === 0 ? (
               <Card className="py-10 text-center space-y-3">
@@ -291,7 +335,7 @@ export default function MyPrintsHistoryPage() {
                         </div>
                         <div className="text-xs text-[#64748B]">
                           {PRINTER_LABELS[job.targetPrinter]} •{" "}
-                          {job.totalPrintPages} pages •{" "}
+                          {formatCount(job.totalPrintPages, "page")} •{" "}
                           {job.colorMode === "color" ? "Color" : "B&W"} (
                           {job.sides})
                         </div>
@@ -329,8 +373,64 @@ export default function MyPrintsHistoryPage() {
                       </div>
                     )}
 
-                    <div className="text-[11px] text-[#94A3B8]">
-                      {new Date(job.completedAt || job.createdAt).toLocaleString()}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
+                      <div className="flex items-center gap-2">
+                        <span>
+                          {new Date(job.completedAt || job.createdAt).toLocaleString()}
+                        </span>
+                        {job.status === "completed" && (
+                          <span className="inline-flex items-center gap-1 text-[#15803D] font-medium">
+                            <ShieldCheck className="w-3 h-3" />
+                            File deleted
+                          </span>
+                        )}
+                        {job.status === "failed" && job.canRetry && (
+                          <span className="text-[#2C76FF] font-medium">
+                            • Kept{" "}
+                            {formatRemainingMinutes(job.expiresAt) || "15 min"}{" "}
+                            for retry
+                          </span>
+                        )}
+                        {job.status === "failed" && !job.canRetry && (
+                          <span className="text-[#64748B]">
+                            • File deleted for privacy
+                          </span>
+                        )}
+                      </div>
+
+                      {job.status === "pending_approval" && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelPending(job.id)}
+                          className="font-bold text-[#B91C1C] hover:underline cursor-pointer"
+                        >
+                          Cancel Request
+                        </button>
+                      )}
+
+                      {job.status === "failed" && job.canRetry && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={retryingJobId === job.id}
+                            onClick={() => void handleRetryJob(job.id, false)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-medium cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {retryingJobId === job.id ? "Retrying..." : "Retry"}
+                          </button>
+                          {job.targetPrinter === "epson_l8050" && (
+                            <button
+                              type="button"
+                              disabled={retryingJobId === job.id}
+                              onClick={() => void handleRetryJob(job.id, true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F1F5F9] hover:bg-slate-200 text-[#0F172A] border border-[#E2E8F0] font-medium cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                            >
+                              Try HP B&amp;W
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </Card>
                 ))}

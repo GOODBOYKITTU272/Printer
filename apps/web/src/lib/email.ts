@@ -1,9 +1,19 @@
 import nodemailer from "nodemailer";
 import { Resend } from "resend";
-import { PRINTER_LABELS } from "@/lib/constants";
+import {
+  OPERATIONS_MANAGER_EMAIL,
+  OPERATOR_APPROVAL_LIMIT_PAGES,
+  PRINTER_LABELS,
+} from "@/lib/constants";
 import { isLocalMode } from "@/lib/db";
+import {
+  escapeHtml,
+  renderDetailTable,
+  renderEmailLayout,
+} from "@/lib/email-layout";
 import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { recordLocalEmailOutbox, recordLocalOtp } from "@/lib/local-db";
+import { getActiveShiftOperator } from "@/lib/reporting-period";
 import type { PrintJobRecord } from "@/types/print";
 
 let cachedGraphToken: { token: string; expiresAtMs: number } | null = null;
@@ -132,12 +142,12 @@ function hasEmailTransport(): boolean {
 function getSenderAddress(): string {
   if (process.env.EMAIL_FROM) return process.env.EMAIL_FROM;
   if (process.env.MICROSOFT_SENDER_EMAIL) {
-    return `Apply Wizz Print <${process.env.MICROSOFT_SENDER_EMAIL}>`;
+    return `ApplyWizz Snap <${process.env.MICROSOFT_SENDER_EMAIL}>`;
   }
   if (process.env.SMTP_USER) {
-    return `Apply Wizz Print <${process.env.SMTP_USER}>`;
+    return `ApplyWizz Snap <${process.env.SMTP_USER}>`;
   }
-  return "Apply Wizz Print <noreply@applywizz.ai>";
+  return "ApplyWizz Snap <noreply@applywizz.ai>";
 }
 
 async function deliverEmail(params: {
@@ -181,107 +191,6 @@ async function deliverEmail(params: {
       "Email transport not configured. Set Microsoft Graph, SMTP, or RESEND_API_KEY."
     );
   }
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function renderDetailTable(rows: Array<[string, string]>): string {
-  return `
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;border-collapse:separate;overflow:hidden;background:#f8fafc;margin:16px 0 20px;">
-      ${rows
-        .map(
-          ([label, value], idx) => `
-            <tr>
-              <td style="padding:10px 14px;font-size:12px;font-weight:600;color:#64748b;border-bottom:${idx === rows.length - 1 ? "none" : "1px solid #e2e8f0"};width:38%;vertical-align:top;">
-                ${escapeHtml(label)}
-              </td>
-              <td style="padding:10px 14px;font-size:13px;font-weight:600;color:#0f172a;border-bottom:${idx === rows.length - 1 ? "none" : "1px solid #e2e8f0"};text-align:right;word-break:break-word;">
-                ${escapeHtml(value)}
-              </td>
-            </tr>
-          `
-        )
-        .join("")}
-    </table>
-  `;
-}
-
-function renderEmailLayout(params: {
-  badgeLabel: string;
-  badgeBg: string;
-  badgeColor: string;
-  headline: string;
-  introHtml: string;
-  detailsHtml?: string;
-  ctaLabel?: string;
-  ctaHref?: string;
-  footerNote: string;
-}): string {
-  return `
-    <!doctype html>
-    <html>
-      <head>
-        <meta name="color-scheme" content="light only" />
-        <meta name="supported-color-schemes" content="light only" />
-      </head>
-      <body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:'Segoe UI',Arial,Helvetica,sans-serif;-webkit-font-smoothing:antialiased;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
-          <tr>
-            <td style="background:#0B1D33;padding:18px 24px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="vertical-align:middle;">
-                    <span style="display:inline-block;background:#1e3a5f;color:#ffffff;font-weight:800;font-size:13px;padding:5px 8px;border-radius:8px;letter-spacing:-0.3px;margin-right:8px;">
-                      A<span style="color:#29FE29;">w</span>
-                    </span>
-                    <span style="color:#ffffff;font-weight:700;font-size:15px;letter-spacing:0.3px;">
-                      APPLYWIZZ <span style="color:#29FE29;">SNAP</span>
-                    </span>
-                  </td>
-                  <td style="text-align:right;vertical-align:middle;">
-                    <span style="display:inline-block;background:${params.badgeBg};color:${params.badgeColor};font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.4px;">
-                      ${escapeHtml(params.badgeLabel)}
-                    </span>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:26px 24px 24px;color:#0f172a;">
-              <h1 style="margin:0 0 10px;font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">
-                ${escapeHtml(params.headline)}
-              </h1>
-              <div style="margin:0;font-size:14px;line-height:1.6;color:#475569;">
-                ${params.introHtml}
-              </div>
-              ${params.detailsHtml || ""}
-              ${
-                params.ctaLabel && params.ctaHref
-                  ? `<div style="margin-top:6px;">
-                      <a href="${escapeHtml(params.ctaHref)}" style="display:inline-block;background:#2C76FF;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;font-size:13px;">
-                        ${escapeHtml(params.ctaLabel)}
-                      </a>
-                    </div>`
-                  : ""
-              }
-              <hr style="border:none;border-top:1px solid #e2e8f0;margin:22px 0 14px;" />
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
-                ${escapeHtml(params.footerNote)}
-              </p>
-            </td>
-          </tr>
-        </table>
-      </body>
-    </html>
-  `;
 }
 
 export async function sendOtpEmail(email: string, otp: string): Promise<void> {
@@ -338,12 +247,14 @@ export async function sendPrintReadyEmail(
   );
   const subject = greeting.subject;
 
+  const ctaHref = appUrl ? `${appUrl}/history` : undefined;
   if (isLocalMode()) {
     recordLocalEmailOutbox({
       to: job.employee_email,
       subject,
       kind: "print_ready",
       sentAt: new Date().toISOString(),
+      ctaHref,
     });
   }
 
@@ -373,7 +284,7 @@ export async function sendPrintReadyEmail(
           ["File Privacy", "Deleted automatically ✓"],
         ]),
         ctaLabel: appUrl ? "View My Prints →" : undefined,
-        ctaHref: appUrl ? `${appUrl}/history` : undefined,
+        ctaHref,
         footerNote:
           "For your privacy, your uploaded document was permanently deleted from the server immediately after printing.",
       }),
@@ -391,6 +302,7 @@ export async function sendPrintIssueEmail(
   const subject = isRejected
     ? `Print request declined: ${job.file_name}`
     : `Print needs attention: ${job.file_name}`;
+  const ctaHref = appUrl ? `${appUrl}/history` : undefined;
 
   if (isLocalMode()) {
     recordLocalEmailOutbox({
@@ -398,6 +310,7 @@ export async function sendPrintIssueEmail(
       subject,
       kind: "print_issue",
       sentAt: new Date().toISOString(),
+      ctaHref,
     });
   }
 
@@ -409,28 +322,36 @@ export async function sendPrintIssueEmail(
       subject,
       html: renderEmailLayout({
         badgeLabel: isRejected ? "DECLINED" : "NEEDS ATTENTION",
-        badgeBg: "#fee2e2",
-        badgeColor: "#b91c1c",
+        badgeBg: "#DC2626",
+        badgeColor: "#FFFFFF",
         headline: isRejected
           ? "Print request declined by Admin"
           : "Your print job did not complete",
         introHtml: isRejected
           ? "An office admin declined this print request. You can review the reason below or submit a smaller batch."
-          : "The office printer could not finish your job. Check the reason below and retry once ready.",
-        detailsHtml: renderDetailTable([
-          ["Document", job.file_name],
-          ["Printer", PRINTER_LABELS[job.target_printer]],
+          : "The office printer could not finish your job. Review the reason below and click Retry (or switch to HP B&amp;W) within 15 minutes.",
+        detailsHtml: renderDetailTable(
           [
-            "Reason",
-            job.rejection_reason ||
-              job.error_message ||
-              "Printer offline or out of paper.",
+            ["Document", job.file_name],
+            ["Printer", PRINTER_LABELS[job.target_printer]],
+            [
+              "Reason",
+              job.rejection_reason ||
+                job.error_message ||
+                "Printer offline or out of paper.",
+            ],
           ],
-        ]),
-        ctaLabel: appUrl ? "Check My Prints →" : undefined,
-        ctaHref: appUrl ? `${appUrl}/history` : undefined,
-        footerNote:
-          "For your privacy, your uploaded file has been removed from the queue.",
+          { highlightLastRowAsError: true }
+        ),
+        ctaLabel: appUrl
+          ? isRejected
+            ? "Check My Prints →"
+            : "Retry from My Prints →"
+          : undefined,
+        ctaHref,
+        footerNote: isRejected
+          ? "For your privacy, your uploaded file was deleted immediately."
+          : "For quick recovery, your file stays available for 15 minutes to retry from My Prints, then is permanently deleted.",
       }),
     });
   } catch (err) {
@@ -442,47 +363,142 @@ export async function sendAdminApprovalAlert(
   job: PrintJobRecord,
   appUrl: string
 ): Promise<void> {
-  const adminEmail = process.env.ADMIN_ALERT_EMAIL;
-  if (isLocalMode()) {
-    recordLocalEmailOutbox({
-      to: adminEmail || "admin@applywizz.ai",
-      subject: `Approval Needed (${job.total_print_pages} pages): ${job.employee_email}`,
-      kind: "admin_alert",
-      sentAt: new Date().toISOString(),
-    });
+  const recipients = new Set<string>([OPERATIONS_MANAGER_EMAIL]);
+  const activeShift = getActiveShiftOperator();
+  if (
+    job.total_print_pages <= OPERATOR_APPROVAL_LIMIT_PAGES &&
+    activeShift.email
+  ) {
+    recipients.add(activeShift.email.toLowerCase());
   }
 
-  if (!adminEmail || !hasEmailTransport()) return;
+  const subject = `Approval Needed (${job.total_print_pages} pages): ${job.employee_email}`;
+  const isOverOperatorLimit =
+    job.total_print_pages > OPERATOR_APPROVAL_LIMIT_PAGES;
 
-  try {
-    await deliverEmail({
-      to: adminEmail,
-      subject: `Approval Needed (${job.total_print_pages} pages): ${job.employee_email}`,
-      html: renderEmailLayout({
-        badgeLabel: "APPROVAL NEEDED",
-        badgeBg: "#FFDE59",
-        badgeColor: "#0B1D33",
-        headline: `Large print request (${job.total_print_pages} pages)`,
-        introHtml: `<strong>${escapeHtml(job.employee_name || job.employee_email)}</strong> (${escapeHtml(job.employee_email)}) requested a print job over the 10-page limit.`,
-        detailsHtml: renderDetailTable([
-          ["Document", job.file_name],
-          [
-            "Total Output",
-            `${job.total_print_pages} pages (${job.selected_page_count} × ${job.copies})`,
-          ],
-          ["Printer", PRINTER_LABELS[job.target_printer]],
-          [
-            "Mode",
-            `${job.color_mode === "color" ? "Color" : "Black & White"} • ${job.sides}`,
-          ],
-        ]),
-        ctaLabel: "Review in Admin Dashboard →",
-        ctaHref: `${appUrl}/admin`,
-        footerNote:
-          "Apply Wizz Print • Large-job approval guardrail (> 10 pages).",
-      }),
-    });
-  } catch (err) {
-    console.error("Failed to send admin approval email:", err);
+  for (const recipient of recipients) {
+    if (isLocalMode()) {
+      recordLocalEmailOutbox({
+        to: recipient,
+        subject,
+        kind: "admin_alert",
+        sentAt: new Date().toISOString(),
+      });
+    }
+
+    if (!hasEmailTransport()) continue;
+
+    const isOperatorRecipient = recipient !== OPERATIONS_MANAGER_EMAIL;
+    const ctaHref = isOperatorRecipient
+      ? `${appUrl}/operator`
+      : `${appUrl}/admin/approvals`;
+    const ctaLabel = isOperatorRecipient
+      ? "Review in Operator Console →"
+      : "Review in Admin Dashboard →";
+
+    try {
+      await deliverEmail({
+        to: recipient,
+        subject,
+        html: renderEmailLayout({
+          badgeLabel: isOverOperatorLimit
+            ? "MANISHA APPROVAL (>30P)"
+            : "APPROVAL NEEDED",
+          badgeBg: "#FFDE59",
+          badgeColor: "#0B1D33",
+          headline: `Large print request (${job.total_print_pages} pages)`,
+          introHtml: `<strong>${escapeHtml(job.employee_name || job.employee_email)}</strong> (${escapeHtml(job.employee_email)}) requested a print job above the 10-page instant limit.`,
+          detailsHtml: renderDetailTable([
+            ["Document", job.file_name],
+            [
+              "Total Output",
+              `${job.total_print_pages} pages (${job.selected_page_count} × ${job.copies})`,
+            ],
+            ["Printer", PRINTER_LABELS[job.target_printer]],
+            [
+              "Mode",
+              `${job.color_mode === "color" ? "Color" : "Black & White"} • ${job.sides}`,
+            ],
+          ]),
+          ctaLabel,
+          ctaHref,
+          footerNote: isOverOperatorLimit
+            ? "ApplyWizz Snap • Above 30 pages requires Operations Admin / Leadership approval."
+            : "ApplyWizz Snap • 11–30 page request can be approved by Shift Operator or Manisha.",
+        }),
+      });
+    } catch (err) {
+      console.error(`Failed to send approval alert to ${recipient}:`, err);
+    }
+  }
+}
+
+export async function sendPrinterAlertEmail(params: {
+  printerLabel: string;
+  issueType: string;
+  detail: string;
+  appUrl: string;
+  reportedBy?: string;
+}): Promise<void> {
+  const recipients = new Set<string>([OPERATIONS_MANAGER_EMAIL]);
+  const activeShift = getActiveShiftOperator();
+  if (activeShift.email) {
+    recipients.add(activeShift.email.toLowerCase());
+  }
+
+  const subject = `Printer Attention Needed: ${params.printerLabel} (${params.issueType.replace("_", " ")})`;
+
+  for (const recipient of recipients) {
+    const isOperatorRecipient = recipient !== OPERATIONS_MANAGER_EMAIL;
+    const ctaHref = isOperatorRecipient
+      ? `${params.appUrl}/operator`
+      : `${params.appUrl}/admin/operations`;
+
+    if (isLocalMode()) {
+      recordLocalEmailOutbox({
+        to: recipient,
+        subject,
+        kind: "printer_alert",
+        sentAt: new Date().toISOString(),
+        ctaHref,
+      });
+    }
+
+    if (!hasEmailTransport()) continue;
+
+    try {
+      await deliverEmail({
+        to: recipient,
+        subject,
+        html: renderEmailLayout({
+          badgeLabel: "PRINTER ALERT",
+          badgeBg: "#DC2626",
+          badgeColor: "#FFFFFF",
+          headline: `${params.printerLabel} needs attention`,
+          introHtml:
+            "Please check the office printer right away so queued employee prints do not stall.",
+          detailsHtml: renderDetailTable(
+            [
+              ["Printer", params.printerLabel],
+              ["Issue", params.issueType.replace("_", " ")],
+              ["Details", params.detail],
+              [
+                "Reported By",
+                params.reportedBy || "Automated Printer Sensor",
+              ],
+            ],
+            { highlightLastRowAsError: false }
+          ),
+          ctaLabel: isOperatorRecipient
+            ? "Open Operator Console →"
+            : "Open Operations Feed →",
+          ctaHref,
+          footerNote:
+            "ApplyWizz Snap • Automatic shift alert for paper-out, jams, or operator escalations.",
+        }),
+      });
+    } catch (err) {
+      console.error(`Failed to send printer alert to ${recipient}:`, err);
+    }
   }
 }

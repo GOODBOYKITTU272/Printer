@@ -73,3 +73,45 @@ cd C:\ApplyWizzPrint\windows-agent
 | **TC-22** | Offline Printer Queue-Anyway | Printer/PC offline + `queueIfOffline: true` | Holds job cleanly up to 2h; claims automatically once heartbeat reports printer back online. | Automated E2E #12 |
 | **TC-23** | Queue ETA & Print-Done Email Alerts | Multi-job queue `#3` + completion / failure | Calculates accurate queue position & pages ahead; sends IST time-based email (`print_ready` / `print_issue`). | Unit + E2E #13, #14 |
 | **TC-24** | Zero Retention & Atomic Claim | Job completed / rejected / corrupt / cron expired | Immediately wipes uploaded bytes from storage & temp dir (`storage_path = null`); idempotency prevents duplicate print. | Automated E2E #5, #8, #9, #11 |
+
+---
+
+## 5. Sprint 2: Tiered Approvals, Paper-Out Shift Alerts, `/operator` & CI (`TC-25` – `TC-32`)
+
+| ID | Scenario | Rules / Role | Expected Behavior | Verification |
+|---|---|---|---|---|
+| **TC-25** | Tiered Approval Boundaries (`1–10`, `11–30`, `> 30`) | Employee (`1–10` instant), Operator (`<= 30` approver), Manisha/Leadership (unlimited) | `1–10p` queues automatically; `11–30p` allows Ranjith/Raju OR Manisha/Leadership to approve/reject; `> 30p` blocks Operator with `403` and only allows Manisha/Leadership. | Unit (`permissions-analytics.test.ts`) + E2E #23 |
+| **TC-26** | Tiered Alert Emails & Leadership Quiet | `11–30p` vs `> 30p` | `11–30p` emails `manishareddy@applywizz.ai` + active shift operator (`09:00–17:00` Ranjith / `20:00–05:00` Raju IST); `> 30p` emails **only** `manishareddy@applywizz.ai`. Leadership receives zero alert spam. | Unit + E2E #23 |
+| **TC-27** | Idle Paper Out / Low Toner Numeric Codes | Windows `PrinterStatus` bitmasks (`16=PaperOut`, `8=Jam`, `131072=TonerLow`) + SNMP MIB | Windows agent decodes numeric codes & SNMP error flags cleanly even while idle (`paperOut: true`, `jammed: true`, `tonerLow: true`). | Python (`test_printer_health.py`) |
+| **TC-28** | Paper-Out Shift Notification & No-Spam Guard | Heartbeat `paperOut: false -> true` | Auto-creates one open `paper_out` issue and emails active shift operator + `manishareddy@applywizz.ai`; repeat 10s heartbeats do not duplicate issues or emails. | Automated E2E #24 |
+| **TC-29** | `/operator` Cross-Shift Handover & Resolve | Morning (`Ranjith`) ↔ Night (`Raju`) | Night shift reads Morning handover checklist; `/operator/queue` shows waiting print counts + `11–30p` approvals; operator resolves issue (`PATCH`) & escalates to Manisha. | Automated E2E #25 |
+| **TC-30** | Employee Pending-Job Cancel | Regular employee cancelling own `pending_approval` job | `POST /api/jobs/[id]/cancel` sets `decision_type = 'cancelled'`, `status = 'rejected'`, clears storage, prevents printing. | Automated E2E #26 |
+| **TC-31** | Windows Agent Boot Recovery | Office PC restarts while a job stayed stuck in `printing` | On startup before claiming new jobs, agent resets or fails interrupted `printing` jobs cleanly rather than stranding queue. | `agent.py` startup reconciliation |
+| **TC-32** | GitHub Actions CI Pipeline | `.github/workflows/ci.yml` | Runs Web (`typecheck`, `lint`, `test`, `build`, `test:e2e`) + Python (`pytest`) automatically on every push & PR to `main`. | `.github/workflows/ci.yml` |
+
+---
+
+## 6. Reliability, Full-Page Image Fit, Quarantine & Retry UX (`TC-33` – `TC-40`)
+
+| ID | Scenario | Covered Flow | Expected Behavior | Verification |
+|---|---|---|---|---|
+| **TC-33** | Image Full-Page A4 Scaling (`fit`) | `864×1152` PNG poster uploaded with default `Fit to Printable Area` | `convert_image_to_a4_pdf` scales UP via `ImageOps.contain` so embedded bitmap fills A4 printable area (`width >= 2100 px`, `height >= 2800 px` at 300 DPI) matching live CSS preview instead of printing at 35% size. | Python (`test_preprocessor.py`) |
+| **TC-34** | Image Shrink-Only & Custom Margins | `864×1152` PNG under `shrink`, `4000×6000` under `shrink`, `2-up` with `minimum` margins | `shrink` preserves small image dimensions without stretching while shrinking oversized images; `2-up` saves clean edge-to-edge intermediate without double margins. | Python (`test_preprocessor.py`) |
+| **TC-35** | Cover-Open & Fast-Fail Handshake | SNMP cover/door open bit `0x04` + unresponsive spooler >25s | Agent flags `cover_open` / `online=False`; `dispatcher.py` fast-fails unresponsive hardware at `25s` instead of hanging `90–178s`. | Python (`test_printer_health.py`) |
+| **TC-36** | Timeout Auto-Quarantine & Recovery | Job fails with hardware timeout on Epson L8050 | `agent_state` marks Epson `status: "needs_attention"` (`online: false`), surfaces `Needs Attention` banner on `/`, alerts Manisha/shift operator once, and clears automatically when healthy heartbeat returns. | Automated E2E #27 |
+| **TC-37** | Option A 15-Min Retry & HP Fallback | Failed job with unexpired `storage_path` | Failed job keeps file for `15 minutes` (auto-purged on expiry); `POST /api/jobs/[id]/retry` re-queues on Epson or falls back to `hp_m208dw` B&W moving `storage_path` safely (preventing duplicate retries). | Automated E2E #28 |
+| **TC-38** | Canonical Email URL & Dark-Mode Palette | Webhook from `.vercel.app` host triggers `print_issue` email | `getAppUrl(req)` prefers `NEXT_PUBLIC_APP_URL` (`https://snap.applywizz.ai/history`); failure email uses `#0B1220` header, `#DC2626` solid `NEEDS ATTENTION` badge, highlighted `Reason`, and matching 15-min retention copy. | Unit (`reliability-email.test.ts`) + E2E #27 |
+| **TC-39** | Queue Elapsed Timer & Auto-Submit OTP | `VerifyPrintScreen` (`1280×800`) | Entering 6th OTP digit triggers verification automatically; `"printing"` replaces static ETA with elapsed wait guidance after `15s`; `Continue` footer never overlaps `More settings`. | `VerifyPrintScreen.tsx` + `UploadConfigScreen.tsx` |
+| **TC-40** | Singular / Plural Copy Precision | `1` page / `1` sheet / desktop browser | Uses exact `"1 page"`, `"1 A4 sheet"`, and `"on this device"` across dialog, summary pills, email text, and `/history`. | Unit (`reliability-email.test.ts`) |
+
+---
+
+## 7. `unslop` Design & Copy Quality Gate (`TC-41` – `TC-45` — Implemented Locally)
+
+| ID | Scenario | Target Area | Expected Standard (`heydamir/unslop`) | Verification |
+|---|---|---|---|---|
+| **TC-41** | Consistent Light Workbench Theme | `/` before vs after upload | No jarring dark `#071221` to `#F5F5F5` flash upon upload; unified off-white `#F8FAFC` / `#FFFFFF` paper aesthetic anchored by calm `#0B1D33` header. | Visual Chrome Review |
+| **TC-42** | Palette & Restraint Audit | Global tokens & badges | Zero neon `#29FE29` or `#FFDE59` glows; single `#2563EB` ink-blue accent + earthy semantic green/amber/red tones (`emerald-700`, `amber-700`, `red-700`). | Visual + `rg` token audit |
+| **TC-43** | Zero AI Copy / Emoji Hype | `greetings.ts`, `VerifyPrintScreen.tsx` | Zero hype exclamation marks, zero emojis (`☕/🍱/⚡/✨/🎉/🦉`), and `<Sparkles />` replaced by crisp `SlidersHorizontal` / `Scan` line icons. | Unit (`greetings.test.ts`) + `rg` |
+| **TC-44** | Type & Radius Discipline | `layout.tsx`, `Primitives.tsx` | Single clean sans font (`Inter`) + `JetBrains Mono` with `tabular-nums` on counts/ETA/OTP; disciplined nested corners (`rounded-xl` → `rounded-lg` → `rounded-md`) replacing `rounded-full` pill soup. | Visual Desktop & Mobile |
+| **TC-45** | Focus Hierarchy & Clean Motion | Primary CTA & transitions | One unmistakable primary action per screen; quiet ghost secondary buttons; `150ms` `transition-colors` only (zero `transition-all` bounce). | Visual Chrome Review |

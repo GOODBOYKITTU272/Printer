@@ -1,0 +1,65 @@
+name: ApplyWizz Snap CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  web-portal:
+    name: Next.js Portal (Typecheck, Lint, Unit Tests, Build & 28 E2E Tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck, lint & unit tests
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: Build production app
+        run: npm run build
+
+      - name: Run full local SQLite E2E suite (28 scenarios)
+        env:
+          LOCAL_MODE: "true"
+        run: npm run test:e2e
+
+  windows-agent:
+    name: Windows Print Agent Python Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: windows-agent
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install agent dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compile Python & run pytest
+        run: |
+          python -m py_compile agent.py preprocessor.py page_layout.py dispatcher.py printer_health.py config.py
+          PYTHONPATH=. pytest -q

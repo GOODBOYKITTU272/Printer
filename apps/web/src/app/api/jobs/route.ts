@@ -14,7 +14,7 @@ import {
   submitDraftToJob,
 } from "@/lib/db";
 import { sendAdminApprovalAlert } from "@/lib/email";
-import { getAppUrl } from "@/lib/env";
+import { getPublicPortalUrl } from "@/lib/env";
 import { parsePageRange, resolvePrintRouting } from "@/lib/page-range";
 import { hasUnlimitedPrinting } from "@/lib/permissions";
 import {
@@ -81,6 +81,11 @@ export function sanitizeJobForEmployee(
     errorMessage: job.error_message,
     createdAt: job.created_at,
     completedAt: job.completed_at,
+    expiresAt: job.expires_at,
+    canRetry:
+      job.status === "failed" &&
+      Boolean(job.storage_path) &&
+      new Date(job.expires_at).getTime() > Date.now(),
     queueStats,
     printerOnline,
   };
@@ -285,7 +290,7 @@ export async function POST(req: Request) {
     });
 
     if (routing.requiresApproval) {
-      void sendAdminApprovalAlert(updatedJob, getAppUrl(req));
+      void sendAdminApprovalAlert(updatedJob, getPublicPortalUrl(req));
     }
 
     const queueStats = await getJobQueueStats(updatedJob);

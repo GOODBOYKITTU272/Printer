@@ -4,6 +4,7 @@ export interface RoleCapabilities {
   unlimitedPrinting: boolean;
   canAccessAdmin: boolean;
   canApproveJobs: boolean;
+  approvalLimitPages: number | null;
   canViewAnalytics: boolean;
   canManageEmployees: boolean;
   canManageAdmins: boolean;
@@ -18,6 +19,7 @@ const CAPABILITIES_BY_ROLE: Record<EmployeeRole, RoleCapabilities> = {
     unlimitedPrinting: true,
     canAccessAdmin: true,
     canApproveJobs: true,
+    approvalLimitPages: null,
     canViewAnalytics: true,
     canManageEmployees: true,
     canManageAdmins: true,
@@ -30,6 +32,7 @@ const CAPABILITIES_BY_ROLE: Record<EmployeeRole, RoleCapabilities> = {
     unlimitedPrinting: true,
     canAccessAdmin: true,
     canApproveJobs: true,
+    approvalLimitPages: null,
     canViewAnalytics: true,
     canManageEmployees: true,
     canManageAdmins: false,
@@ -41,12 +44,13 @@ const CAPABILITIES_BY_ROLE: Record<EmployeeRole, RoleCapabilities> = {
   operator: {
     unlimitedPrinting: false,
     canAccessAdmin: false,
-    canApproveJobs: false,
+    canApproveJobs: true,
+    approvalLimitPages: 30,
     canViewAnalytics: false,
     canManageEmployees: false,
     canManageAdmins: false,
     canChangePolicies: false,
-    canViewAllShifts: false,
+    canViewAllShifts: true,
     canSubmitChecklist: true,
     canExportReports: false,
   },
@@ -54,6 +58,7 @@ const CAPABILITIES_BY_ROLE: Record<EmployeeRole, RoleCapabilities> = {
     unlimitedPrinting: false,
     canAccessAdmin: false,
     canApproveJobs: false,
+    approvalLimitPages: 0,
     canViewAnalytics: false,
     canManageEmployees: false,
     canManageAdmins: false,
@@ -79,6 +84,16 @@ export function getRoleCapabilities(role: EmployeeRole): RoleCapabilities {
 
 export function hasUnlimitedPrinting(role: EmployeeRole): boolean {
   return getRoleCapabilities(role).unlimitedPrinting;
+}
+
+export function canApprovePageCount(
+  role: EmployeeRole,
+  totalPrintPages: number
+): boolean {
+  const caps = getRoleCapabilities(role);
+  if (!caps.canApproveJobs) return false;
+  if (caps.approvalLimitPages === null) return true;
+  return totalPrintPages <= caps.approvalLimitPages;
 }
 
 export function canAssignRole(

@@ -29,6 +29,46 @@ export function formatDateInOfficeTz(
   return `${year}-${month}-${day}`;
 }
 
+export interface ActiveShiftInfo {
+  shift: "morning" | "night" | null;
+  email: string | null;
+  label: string | null;
+}
+
+/**
+ * Determine which office assistant shift is active in IST (Asia/Kolkata):
+ * - Ranjith (Morning): 09:00 AM to 04:59 PM IST
+ * - Raju (Night): 08:00 PM to 04:59 AM IST
+ * Gap hours (05:00-08:59 AM & 05:00-07:59 PM) return null so Manisha receives alerts cleanly.
+ */
+export function getActiveShiftOperator(
+  date: Date = new Date(),
+  timeZone: string = DEFAULT_TZ
+): ActiveShiftInfo {
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "2-digit",
+    hour12: false,
+  }).format(date);
+  const hour = Number(hourStr) % 24;
+
+  if (hour >= 9 && hour < 17) {
+    return {
+      shift: "morning",
+      email: "ranjithkumar@applywizz.ai",
+      label: "Ranjith Kumar",
+    };
+  }
+  if (hour >= 20 || hour < 5) {
+    return {
+      shift: "night",
+      email: "raju.devulapally@applywizz.ai",
+      label: "Raju Devulapally",
+    };
+  }
+  return { shift: null, email: null, label: null };
+}
+
 /**
  * Converts a YYYY-MM-DD office-timezone date boundary to UTC ISO string.
  * Asia/Kolkata is fixed UTC+05:30; for arbitrary IANA TZ we compute exact offset cleanly.

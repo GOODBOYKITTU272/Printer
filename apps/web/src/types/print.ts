@@ -52,6 +52,7 @@ export interface PrinterHealth {
   detail: string;
   paperOut?: boolean;
   jammed?: boolean;
+  tonerLow?: boolean;
   pageCount?: number | null;
 }
 

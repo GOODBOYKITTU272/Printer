@@ -21,6 +21,7 @@ import {
   resolveWorkEmail,
 } from "@/components/ui/WorkEmailInput";
 import { ALLOWED_EMAIL_DOMAIN, PRINTER_LABELS } from "@/lib/constants";
+import { formatCount, formatEta } from "@/lib/format";
 import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { EmployeeSessionInfo, JobStatus, QueueStats } from "@/types/print";
@@ -49,13 +50,6 @@ interface VerifyPrintScreenProps {
   onResetAll: () => void;
 }
 
-function formatEta(seconds: number): string {
-  if (seconds < 60) return `~${seconds}s`;
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return secs > 0 ? `~${mins}m ${secs}s` : `~${mins}m`;
-}
-
 export function VerifyPrintScreen({
   draft,
   session,
@@ -74,9 +68,35 @@ export function VerifyPrintScreen({
   const [submittedJob, setSubmittedJob] = useState<SubmittedJobState | null>(
     null
   );
+  const [elapsedTick, setElapsedTick] = useState<{
+    jobId: string;
+    seconds: number;
+  } | null>(null);
 
   const idempotencyKeyRef = useRef<string>("");
   const otpInputsRef = useRef<Array<HTMLInputElement | null>>([]);
+  const submittedJobStatus = submittedJob?.status ?? null;
+  const submittedJobId = submittedJob?.id ?? null;
+  const printingElapsedSec =
+    submittedJobId && elapsedTick?.jobId === submittedJobId
+      ? elapsedTick.seconds
+      : 0;
+
+  useEffect(() => {
+    if (
+      !submittedJobId ||
+      (submittedJobStatus !== "printing" && submittedJobStatus !== "queued")
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setElapsedTick((prev) => ({
+        jobId: submittedJobId,
+        seconds: prev && prev.jobId === submittedJobId ? prev.seconds + 1 : 1,
+      }));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [submittedJobId, submittedJobStatus]);
 
   useEffect(() => {
     if (!idempotencyKeyRef.current) {
@@ -149,11 +169,11 @@ export function VerifyPrintScreen({
     }
   }
 
-  async function handleVerifyOtpOnly() {
+  async function handleVerifyOtpOnly(overrideOtp?: string) {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const otp = otpDigits.join("");
+      const otp = (overrideOtp ?? otpDigits.join("")).trim();
       if (otp.length !== 6) {
         throw new Error("Enter the 6-digit OTP sent to your email.");
       }
@@ -248,6 +268,36 @@ export function VerifyPrintScreen({
     }
   }
 
+  async function handleCancelSubmitted() {
+    if (!submittedJob) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/jobs/${submittedJob.id}/cancel`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Unable to cancel print request.");
+      }
+      setSubmittedJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "rejected",
+              rejectionReason: "Cancelled by employee",
+            }
+          : prev
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to cancel print request."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleSwitchEmail() {
     await fetch("/api/auth/session", { method: "DELETE" });
     onSessionChange({
@@ -284,6 +334,10 @@ export function VerifyPrintScreen({
       }
       setOtpDigits(next);
       otpInputsRef.current[Math.min(digitsOnly.length, 5)]?.focus();
+      const joined = next.join("");
+      if (joined.length === 6 && !submitting) {
+        void handleVerifyOtpOnly(joined);
+      }
       return;
     }
 
@@ -293,6 +347,10 @@ export function VerifyPrintScreen({
     if (index < 5) {
       otpInputsRef.current[index + 1]?.focus();
     }
+    const joined = next.join("");
+    if (joined.length === 6 && !submitting) {
+      void handleVerifyOtpOnly(joined);
+    }
   }
 
   const isCompleted = submittedJob?.status === "completed";
@@ -301,17 +359,17 @@ export function VerifyPrintScreen({
     ["completed", "failed", "rejected", "expired"].includes(submittedJob.status);
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-[#F5F5F5]">
-      {/* Branded Full-Width Header */}
+    <div className="min-h-[100dvh] flex flex-col bg-[#F8FAFC]">
+      {/* Header */}
       <header className="sticky top-0 z-20 bg-[#0B1D33] text-white border-b border-[#1A355A]">
         <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2">
           {!submittedJob ? (
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 -ml-2 rounded-lg text-xs font-medium text-white/85 hover:text-white hover:bg-white/10 cursor-pointer transition-colors duration-150"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5" />
               Back
             </button>
           ) : (
@@ -320,17 +378,22 @@ export function VerifyPrintScreen({
 
           {!submittedJob && <ApplyWizzLogo dark subtitle="SNAP" />}
 
-          <Link
-            href="/history"
-            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white"
-          >
-            <History className="w-3.5 h-3.5 text-[#29FE29]" />
-            My Prints
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/history"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors duration-150"
+            >
+              <History className="w-3.5 h-3.5 text-slate-300" />
+              My Prints
+            </Link>
+            {!submittedJob && (
+              <span className="text-xs font-medium text-white/70 tabular-nums">2/2</span>
+            )}
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl mx-auto w-full px-4 md:px-8 py-5">
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 md:px-8 py-5 pb-24">
         <div
           className={
             !submittedJob
@@ -340,7 +403,7 @@ export function VerifyPrintScreen({
         >
         {/* Job Summary Pill */}
         {!isCompleted && (
-          <div className={!submittedJob ? "lg:col-span-5" : ""}>
+          <div className={!submittedJob ? "min-w-0 lg:col-span-5" : "min-w-0"}>
           <Card className="p-4 space-y-2.5">
             <div className="text-sm font-bold truncate text-[#1E1E1E]">
               {draft.fileName}
@@ -375,7 +438,7 @@ export function VerifyPrintScreen({
               </StatusBadge>
               <StatusBadge tone="neutral">
                 {draft.normalizedRange === "all"
-                  ? `${draft.sourcePageCount} pages`
+                  ? formatCount(draft.sourcePageCount, "page")
                   : `Pages ${draft.normalizedRange}`}
               </StatusBadge>
               <StatusBadge tone="neutral">
@@ -383,7 +446,7 @@ export function VerifyPrintScreen({
               </StatusBadge>
               {draft.requiresApproval && (
                 <StatusBadge tone="warning">
-                  Needs Approval ({draft.totalPrintPages} pages)
+                  Needs Approval ({formatCount(draft.totalPrintPages, "page")})
                 </StatusBadge>
               )}
             </div>
@@ -393,21 +456,21 @@ export function VerifyPrintScreen({
 
         {/* Auth / OTP Card */}
         {!submittedJob && (
-          <div className="lg:col-span-7">
-          <Card className="space-y-3.5">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-              Verify Work Email
+          <div className="min-w-0 lg:col-span-7">
+          <Card className="space-y-4">
+            <h2 className="text-xs font-semibold text-[#475569]">
+              Verify work email
             </h2>
 
             {session.authenticated ? (
-              <div className="rounded-2xl bg-[#EFFBFF] border border-[#2C76FF]/30 p-3.5 flex items-center justify-between gap-2">
+              <div className="rounded-lg bg-blue-50/70 border border-blue-200 p-3.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <CheckCircle2 className="w-5 h-5 text-[#2C76FF] shrink-0" />
+                  <CheckCircle2 className="w-5 h-5 text-[#2563EB] shrink-0" />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#2C76FF]">
-                      Verified Employee
+                    <div className="text-xs font-medium text-[#2563EB]">
+                      Verified employee
                     </div>
-                    <div className="text-sm font-bold text-[#1E1E1E] truncate">
+                    <div className="text-sm font-semibold text-[#0F172A] truncate">
                       {session.email}
                     </div>
                   </div>
@@ -415,7 +478,7 @@ export function VerifyPrintScreen({
                 <button
                   type="button"
                   onClick={() => void handleSwitchEmail()}
-                  className="text-xs font-bold text-[#2C76FF] shrink-0 cursor-pointer"
+                  className="text-xs font-medium text-[#2563EB] hover:underline shrink-0 cursor-pointer"
                 >
                   Switch
                 </button>
@@ -462,12 +525,12 @@ export function VerifyPrintScreen({
                 {otpSent && (
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#64748B] inline-flex items-center gap-1">
-                        <Mail className="w-3.5 h-3.5 text-[#2C76FF]" />
+                      <span className="text-[#475569] inline-flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-[#2563EB]" />
                         Enter 6-digit OTP
                       </span>
-                      <span className="text-[#15803D] font-bold">
-                        Code Sent ✓
+                      <span className="text-emerald-700 font-medium">
+                        Code sent
                       </span>
                     </div>
 
@@ -496,12 +559,12 @@ export function VerifyPrintScreen({
                               void handleVerifyOtpOnly();
                             }
                           }}
-                          className="h-12 text-center font-mono text-lg font-bold rounded-xl border border-[#E2E8F0] bg-[#F5F5F5] focus:outline-none focus:border-[#2C76FF]"
+                          className="h-11 text-center font-mono text-lg font-semibold tabular-nums rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#2563EB]"
                         />
                       ))}
                     </div>
                     <p className="text-xs text-[#64748B]">
-                      Verified once — remembered for 30 days on this phone.
+                      Verified once — remembered for 30 days on this device.
                     </p>
                   </div>
                 )}
@@ -528,20 +591,20 @@ export function VerifyPrintScreen({
           );
           return (
           <div className="space-y-4">
-            <div className="rounded-3xl bg-[#0B1D33] text-white p-6 text-center space-y-3 shadow-sm">
-              <div className="mx-auto w-14 h-14 rounded-full bg-[#29FE29] text-[#1E1E1E] flex items-center justify-center">
-                <CheckCircle2 className="w-8 h-8" />
+            <Card className="p-6 text-center space-y-2.5">
+              <div className="mx-auto w-11 h-11 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+                <CheckCircle2 className="w-6 h-6" />
               </div>
-              <div className="inline-block px-3 py-1 rounded-full bg-[#29FE29] text-[#1E1E1E] text-xs font-bold">
-                PRINT DONE ✓
+              <div className="inline-flex px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
+                Print completed
               </div>
-              <h1 className="text-2xl font-bold tracking-tight">
+              <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">
                 {greeting.headline}
               </h1>
-              <p className="text-sm text-white/85">
+              <p className="text-sm text-[#475569]">
                 {greeting.message}
               </p>
-            </div>
+            </Card>
 
             <Card className="space-y-2.5 text-sm">
               <div className="flex justify-between gap-2">
@@ -559,7 +622,7 @@ export function VerifyPrintScreen({
               <div className="flex justify-between gap-2">
                 <span className="text-[#64748B]">Total Printed</span>
                 <span className="font-semibold">
-                  {submittedJob.totalPrintPages} pages
+                  {formatCount(submittedJob.totalPrintPages, "page")}
                 </span>
               </div>
               <div className="pt-2 border-t border-[#E2E8F0] text-xs text-[#64748B] flex items-center gap-2">
@@ -578,29 +641,40 @@ export function VerifyPrintScreen({
         {/* Active Queue / ETA / Approval / Error Status */}
         {submittedJob && !isCompleted && (
           <Card aria-live="polite" className="space-y-3.5">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-              Live Queue &amp; Status
+            <h2 className="text-xs font-semibold text-[#475569]">
+              Queue &amp; status
             </h2>
 
             <div className="space-y-3 text-sm">
-              <div className="flex items-center gap-2.5 text-[#15803D] font-semibold">
+              <div className="flex items-center gap-2 text-emerald-700 font-medium">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>@applywizz.ai email verified</span>
               </div>
 
               {submittedJob.status === "pending_approval" && (
-                <div className="flex items-start gap-2.5 text-[#1E1E1E] bg-[#FFDE59]/45 border border-[#FFDE59] p-3.5 rounded-2xl font-medium">
-                  <Clock className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold">
-                      Waiting for Admin Approval ({submittedJob.totalPrintPages}{" "}
-                      pages)
-                    </div>
-                    <div className="text-xs text-[#475569] mt-0.5">
-                      Printing begins automatically once approved. Feel free to
-                      head back to your desk — we&apos;ll email you when ready.
+                <div className="space-y-2.5 text-amber-950 bg-amber-50 border border-amber-200 p-3.5 rounded-lg font-medium">
+                  <div className="flex items-start gap-2.5">
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                    <div>
+                      <div className="font-semibold tabular-nums">
+                        Waiting for approval ({submittedJob.totalPrintPages}{" "}
+                        pages)
+                      </div>
+                      <div className="text-xs text-amber-900/80 mt-0.5">
+                        Printing starts automatically once approved. Feel free
+                        to return to your desk — an email notification will be
+                        sent when ready.
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleCancelSubmitted()}
+                    className="text-xs font-semibold text-red-700 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel request
+                  </button>
                 </div>
               )}
 
@@ -608,50 +682,64 @@ export function VerifyPrintScreen({
                 submittedJob.status === "printing") && (
                 <div className="space-y-3">
                   {submittedJob.printerOnline === false ? (
-                    <div className="rounded-2xl bg-[#FFDE59]/40 border border-[#FFDE59] p-3.5 space-y-1">
-                      <div className="font-bold text-[#1E1E1E] flex items-center gap-2">
-                        <Printer className="w-4 h-4" />
+                    <div className="rounded-lg bg-amber-50 border border-amber-200 p-3.5 space-y-1">
+                      <div className="font-semibold text-amber-950 flex items-center gap-2">
+                        <Printer className="w-4 h-4 text-amber-700" />
                         Waiting for {PRINTER_LABELS[submittedJob.targetPrinter]}{" "}
-                        to turn ON
+                        to come online
                       </div>
-                      <p className="text-xs text-[#475569]">
-                        Your job is safely queued for 2 hours. It will print
-                        automatically once powered on and email{" "}
+                      <p className="text-xs text-amber-900/80">
+                        Your job is queued for 2 hours and will print once the
+                        printer is online. Confirmation will be emailed to{" "}
                         <strong>{session.email || email}</strong>.
                       </p>
                     </div>
                   ) : (
-                    <div className="rounded-2xl bg-[#EFFBFF] border border-[#2C76FF]/30 p-3.5 space-y-2">
+                    <div className="rounded-lg bg-blue-50/70 border border-blue-200 p-3.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 font-bold text-[#2C76FF]">
+                        <div className="flex items-center gap-2 font-semibold text-[#2563EB]">
                           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                           <span>
                             {submittedJob.status === "printing"
                               ? `Printing on ${PRINTER_LABELS[submittedJob.targetPrinter]}`
-                              : `In Queue (#${submittedJob.queueStats?.queuePosition ?? 1})`}
+                              : `In queue (#${submittedJob.queueStats?.queuePosition ?? 1})`}
                           </span>
                         </div>
-                        {submittedJob.queueStats && (
-                          <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-[#1E1E1E] border border-[#E2E8F0]">
-                            ETA {formatEta(submittedJob.queueStats.etaSeconds)}
+                        {submittedJob.status === "printing" && printingElapsedSec >= 15 ? (
+                          <span className="font-mono text-xs font-medium tabular-nums px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                            Waiting {printingElapsedSec}s
                           </span>
+                        ) : (
+                          submittedJob.queueStats && (
+                            <span className="font-mono text-xs font-medium tabular-nums px-2 py-0.5 rounded-md bg-white text-[#0F172A] border border-[#E2E8F0]">
+                              ETA {formatEta(submittedJob.queueStats.etaSeconds)}
+                            </span>
+                          )
                         )}
                       </div>
 
-                      {submittedJob.queueStats && (
-                        <div className="text-xs text-[#475569]">
-                          {submittedJob.queueStats.jobsAhead === 0
-                            ? "You are next in line!"
-                            : `${submittedJob.queueStats.jobsAhead} jobs (${submittedJob.queueStats.pagesAhead} pages) ahead of you.`}
+                      {submittedJob.status === "printing" && printingElapsedSec >= 15 ? (
+                        <div className="text-xs text-amber-900">
+                          Taking longer than usual — waiting for{" "}
+                          {PRINTER_LABELS[submittedJob.targetPrinter]} to respond.
+                          Check paper tray or power if nothing prints.
                         </div>
+                      ) : (
+                        submittedJob.queueStats && (
+                          <div className="text-xs text-[#475569] tabular-nums">
+                            {submittedJob.queueStats.jobsAhead === 0
+                              ? "Position 1 in queue — starting next."
+                              : `${submittedJob.queueStats.jobsAhead} jobs (${submittedJob.queueStats.pagesAhead} pages) ahead in queue.`}
+                          </div>
+                        )
                       )}
 
-                      <div className="text-xs text-[#64748B] flex items-center gap-1.5 pt-1 border-t border-[#2C76FF]/15">
-                        <Mail className="w-3.5 h-3.5 text-[#2C76FF] shrink-0" />
+                      <div className="text-xs text-[#64748B] flex items-center gap-1.5 pt-1.5 border-t border-blue-200">
+                        <Mail className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                         <span>
-                          You can leave this page — we&apos;ll email{" "}
-                          <strong>{session.email || email}</strong> when your
-                          print is ready.
+                          You may close this page — we will email{" "}
+                          <strong>{session.email || email}</strong> once
+                          completed.
                         </span>
                       </div>
                     </div>
@@ -660,11 +748,11 @@ export function VerifyPrintScreen({
               )}
 
               {submittedJob.status === "rejected" && (
-                <div className="flex items-start gap-2.5 text-[#1E1E1E] bg-[#FF5C5C]/15 border border-[#FF5C5C]/40 p-3.5 rounded-2xl font-medium">
-                  <XCircle className="w-5 h-5 text-[#FF5C5C] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5 text-[#0F172A] bg-red-50 border border-red-200 p-3.5 rounded-lg">
+                  <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <div>
-                    <div className="font-bold text-[#B91C1C]">
-                      Request declined by Admin
+                    <div className="font-semibold text-red-800">
+                      Request declined by admin
                     </div>
                     {submittedJob.rejectionReason && (
                       <div className="text-xs text-[#475569] mt-0.5">
@@ -677,15 +765,15 @@ export function VerifyPrintScreen({
 
               {(submittedJob.status === "failed" ||
                 submittedJob.status === "expired") && (
-                <div className="flex items-start gap-2.5 text-[#1E1E1E] bg-[#FF5C5C]/15 border border-[#FF5C5C]/40 p-3.5 rounded-2xl font-medium">
-                  <AlertTriangle className="w-5 h-5 text-[#FF5C5C] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5 text-[#0F172A] bg-red-50 border border-red-200 p-3.5 rounded-lg">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <div>
-                    <div className="font-bold text-[#B91C1C]">
+                    <div className="font-semibold text-red-800">
                       Print did not complete
                     </div>
                     <div className="text-xs text-[#475569] mt-0.5">
                       {submittedJob.errorMessage ||
-                        "Job failed or expired. Check paper/printer power."}
+                        "Job failed or expired. Check paper or printer power."}
                     </div>
                   </div>
                 </div>
@@ -736,15 +824,15 @@ export function VerifyPrintScreen({
           <div className="flex gap-2">
             <Link
               href="/history"
-              className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-full border border-[#E2E8F0] bg-white text-sm font-semibold text-[#1E1E1E] hover:bg-[#F5F5F5]"
+              className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-lg border border-[#CBD5E1] bg-white text-sm font-medium text-[#0F172A] hover:bg-[#F8FAFC] transition-colors duration-150"
             >
-              <History className="w-4 h-4 text-[#2C76FF]" />
+              <History className="w-4 h-4 text-[#2563EB]" />
               My Prints
             </Link>
             <Button
               variant={isTerminal ? "primary" : "secondary"}
               onClick={onResetAll}
-              className="flex-1 min-h-[48px]"
+              className="flex-1 min-h-[42px]"
             >
               Print Another
             </Button>
