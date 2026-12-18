@@ -72,6 +72,7 @@ export async function POST(
           description: detail,
         });
         void sendPrinterAlertEmail({
+          printerId: updated.target_printer,
           printerLabel: PRINTER_LABELS[updated.target_printer],
           issueType: "offline",
           detail,

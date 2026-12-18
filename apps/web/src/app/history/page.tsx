@@ -193,9 +193,9 @@ export default function MyPrintsHistoryPage() {
         <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-3 flex items-center justify-between gap-2">
           <Link
             href="/"
-            className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white"
+            className="inline-flex items-center gap-1 min-h-[34px] px-2 -ml-2 text-xs font-semibold text-white/90 hover:text-white whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4 shrink-0" />
             New Print
           </Link>
           <ApplyWizzLogo dark subtitle="MY PRINTS" />

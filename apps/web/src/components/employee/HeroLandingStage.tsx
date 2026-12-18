@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { AlertTriangle, Check, Printer, Upload } from "lucide-react";
 import { MAX_FILE_MB } from "@/lib/constants";
+import { explainPrinterStatus } from "@/lib/format";
 import type { ColorMode, SystemStatusResponse } from "@/types/print";
 
 interface HeroLandingStageProps {
@@ -200,13 +201,12 @@ export function HeroLandingStage({
                 </span>
               </div>
               <div className="text-xs text-[#64748B] mt-0.5 tabular-nums">
-                {agentOnline &&
-                systemStatus &&
-                !hpOnline &&
-                (systemStatus.hp.status === "needs_attention" ||
-                  systemStatus.hp.paperOut ||
-                  systemStatus.hp.jammed)
-                  ? systemStatus.hp.detail
+                {systemStatus && (!agentOnline || !hpOnline)
+                  ? explainPrinterStatus(
+                      "HP LaserJet M208dw",
+                      systemStatus.hp,
+                      agentOnline
+                    ).summary
                   : `Black & white • Auto 2-sided • A4${hpQueueCount > 0 ? ` • ${hpQueueCount} queued` : ""}`}
               </div>
             </div>
@@ -259,13 +259,12 @@ export function HeroLandingStage({
                 </span>
               </div>
               <div className="text-xs text-[#64748B] mt-0.5 tabular-nums">
-                {agentOnline &&
-                systemStatus &&
-                !epsonOnline &&
-                (systemStatus.epson.status === "needs_attention" ||
-                  systemStatus.epson.paperOut ||
-                  systemStatus.epson.jammed)
-                  ? systemStatus.epson.detail
+                {systemStatus && (!agentOnline || !epsonOnline)
+                  ? explainPrinterStatus(
+                      "Epson EcoTank L8050",
+                      systemStatus.epson,
+                      agentOnline
+                    ).summary
                   : `Color • Single-sided • A4${epsonQueueCount > 0 ? ` • ${epsonQueueCount} queued` : ""}`}
               </div>
             </div>

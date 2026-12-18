@@ -367,9 +367,9 @@ export function VerifyPrintScreen({
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 -ml-2 rounded-lg text-xs font-medium text-white/85 hover:text-white hover:bg-white/10 cursor-pointer transition-colors duration-150"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 -ml-2 rounded-lg text-xs font-medium text-white/85 hover:text-white hover:bg-white/10 cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               Back
             </button>
           ) : (
@@ -378,16 +378,16 @@ export function VerifyPrintScreen({
 
           {!submittedJob && <ApplyWizzLogo dark subtitle="SNAP" />}
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               href="/history"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors duration-150"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition-colors duration-150 whitespace-nowrap shrink-0"
             >
-              <History className="w-3.5 h-3.5 text-slate-300" />
+              <History className="w-3.5 h-3.5 text-slate-300 shrink-0" />
               My Prints
             </Link>
             {!submittedJob && (
-              <span className="text-xs font-medium text-white/70 tabular-nums">2/2</span>
+              <span className="text-xs font-medium text-white/70 tabular-nums whitespace-nowrap shrink-0">2/2</span>
             )}
           </div>
         </div>

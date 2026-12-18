@@ -1232,7 +1232,107 @@ async function run() {
     assert.equal(completedRetryRow.storage_path, null, "Retried job file must purge immediately on completion");
     console.log("28. [PASS] One-click Retry / HP B&W fallback, quarantine clear & zero-retention purge verified");
 
-    console.log("\nALL 28 REAL END-TO-END TESTS PASSED!");
+    // Test 29: Idle Offline transition notifies shift + Manisha once with plain-English reason & operator deep-link
+    const existingIssuesRes = await fetch(`${BASE_URL}/api/operator/issues`, {
+      headers: { Cookie: opUser.cookie },
+    });
+    assert.equal(existingIssuesRes.status, 200);
+    const existingIssues = (await existingIssuesRes.json()).issues || [];
+    for (const iss of existingIssues) {
+      if (iss.printer_id === "epson_l8050" && iss.status !== "resolved") {
+        await fetch(`${BASE_URL}/api/operator/issues`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Cookie: opUser.cookie },
+          body: JSON.stringify({ id: iss.id, status: "resolved" }),
+        });
+      }
+    }
+
+    const outboxBeforeOffline = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails.length;
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "E2E-WIN-PC",
+        hp: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+        epson: {
+          online: false,
+          status: "offline",
+          detail: "Unreachable on ITS LAN (172.16.1.131)",
+          paperOut: false,
+          jammed: false,
+        },
+      }),
+    });
+
+    const outboxAfterOffline = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails;
+    const offlineNewEmails = outboxAfterOffline.slice(0, outboxAfterOffline.length - outboxBeforeOffline);
+    assert.ok(
+      offlineNewEmails.some((e) => e.kind === "printer_alert" && e.to === "manishareddy@applywizz.ai"),
+      "Idle offline transition must alert Manisha"
+    );
+
+    // Repeat offline heartbeat must not spam duplicate emails
+    await fetch(`${BASE_URL}/api/agent/heartbeat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${AGENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agentId: "office-its-win01",
+        pcName: "E2E-WIN-PC",
+        hp: { online: true, status: "0", detail: "Ready", paperOut: false, jammed: false },
+        epson: {
+          online: false,
+          status: "offline",
+          detail: "Unreachable on ITS LAN (172.16.1.131)",
+          paperOut: false,
+          jammed: false,
+        },
+      }),
+    });
+    const outboxRepeatOffline = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails;
+    assert.equal(outboxRepeatOffline.length, outboxAfterOffline.length, "Repeat offline heartbeat must not spam");
+    console.log("29. [PASS] Idle offline transition triggers non-spam shift alert with plain-English diagnostic");
+
+    // Test 30: Operator Reconfirmed Physically-ON discrepancy alert + resolution back online
+    const outboxBeforeMismatch = outboxRepeatOffline.length;
+    const mismatchRes = await fetch(`${BASE_URL}/api/operator/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opUser.cookie },
+      body: JSON.stringify({
+        printerId: "epson_l8050",
+        issueType: "offline",
+        escalationTag: "discrepancy",
+        description:
+          "Operator reconfirmed Epson EcoTank L8050 is physically ON, but portal reports Offline (Unreachable on ITS LAN).",
+      }),
+    });
+    assert.equal(mismatchRes.status, 200);
+    const { issue: mismatchIssue } = await mismatchRes.json();
+    assert.ok(mismatchIssue.id);
+
+    const outboxAfterMismatch = (await (await fetch(`${BASE_URL}/api/dev/outbox`)).json()).emails;
+    const mismatchEmails = outboxAfterMismatch.slice(0, outboxAfterMismatch.length - outboxBeforeMismatch);
+    assert.ok(
+      mismatchEmails.some(
+        (e) =>
+          e.kind === "printer_alert" &&
+          e.to === "manishareddy@applywizz.ai" &&
+          e.subject.includes("URGENT MISMATCH")
+      ),
+      "Operator physically-ON mismatch must escalate URGENT MISMATCH alert to Manisha"
+    );
+
+    // Operator marks turned ON / resolved cleanly
+    const resolveMismatchRes = await fetch(`${BASE_URL}/api/operator/issues`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: opUser.cookie },
+      body: JSON.stringify({ id: mismatchIssue.id, status: "resolved" }),
+    });
+    assert.equal(resolveMismatchRes.status, 200);
+    console.log("30. [PASS] Operator physically-ON discrepancy escalation & resolution verified");
+
+    console.log("\nALL 30 REAL END-TO-END TESTS PASSED!");
   } catch (err) {
     console.error("\nE2E TEST FAILED:", err);
     console.error("Server logs:\n", serverLogs);

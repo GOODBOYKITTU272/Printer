@@ -10,7 +10,7 @@ export function ApplyWizzIcon({ size = 32 }: { size?: number }) {
       aria-hidden="true"
       className="shrink-0"
     >
-      <rect width="32" height="32" rx="8" fill="#0F172A" />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="#132945" stroke="#284B7A" />
       <path
         d="M6.5 22L10.2 10H12.8L16.5 22H14L13.1 19H9.9L9 22H6.5ZM10.5 16.8H12.5L11.5 13.2L10.5 16.8Z"
         fill="#60A5FA"
@@ -32,11 +32,11 @@ export function ApplyWizzLogo({
   subtitle?: string;
 }) {
   return (
-    <div className="inline-flex items-center gap-2.5 min-w-0">
+    <div className="inline-flex items-center gap-2.5 min-w-0 shrink-0">
       <ApplyWizzIcon size={32} />
       <div className="min-w-0 leading-tight">
         <div
-          className={`text-sm font-semibold tracking-tight truncate ${
+          className={`text-sm font-semibold tracking-tight whitespace-nowrap ${
             dark ? "text-white" : "text-[#0F172A]"
           }`}
         >

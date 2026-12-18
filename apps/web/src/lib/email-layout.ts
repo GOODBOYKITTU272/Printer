@@ -57,6 +57,8 @@ export function renderEmailLayout(params: {
   detailsHtml?: string;
   ctaLabel?: string;
   ctaHref?: string;
+  secondaryCtaLabel?: string;
+  secondaryCtaHref?: string;
   footerNote: string;
 }): string {
   return `
@@ -73,11 +75,11 @@ export function renderEmailLayout(params: {
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="vertical-align:middle;">
-                    <span style="display:inline-block;background:#1e3a5f;color:#ffffff;font-weight:800;font-size:13px;padding:5px 8px;border-radius:8px;letter-spacing:-0.3px;margin-right:8px;">
-                      A<span style="color:#29FE29;">w</span>
+                    <span style="display:inline-block;background:#132945;border:1px solid #284B7A;color:#ffffff;font-weight:800;font-size:13px;padding:5px 8px;border-radius:8px;letter-spacing:-0.3px;margin-right:8px;">
+                      A<span style="color:#34D399;">w</span>
                     </span>
-                    <span style="color:#ffffff;font-weight:700;font-size:15px;letter-spacing:0.3px;">
-                      APPLYWIZZ <span style="color:#29FE29;">SNAP</span>
+                    <span style="color:#ffffff;font-weight:700;font-size:15px;letter-spacing:0.2px;">
+                      ApplyWizz <span style="color:#34D399;">SNAP</span>
                     </span>
                   </td>
                   <td style="text-align:right;vertical-align:middle;">
@@ -101,9 +103,15 @@ export function renderEmailLayout(params: {
               ${
                 params.ctaLabel && params.ctaHref
                   ? `<div style="margin-top:6px;">
-                      <a href="${escapeHtml(params.ctaHref)}" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;font-size:13px;">
+                      <a href="${escapeHtml(params.ctaHref)}" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:13px;margin-right:8px;margin-bottom:8px;">
                         ${escapeHtml(params.ctaLabel)}
-                      </a>
+                      </a>${
+                        params.secondaryCtaLabel && params.secondaryCtaHref
+                          ? `<a href="${escapeHtml(params.secondaryCtaHref)}" style="display:inline-block;background:#f8fafc;border:1px solid #cbd5e1;color:#0f172a;text-decoration:none;padding:11px 18px;border-radius:10px;font-weight:700;font-size:13px;margin-bottom:8px;">
+                        ${escapeHtml(params.secondaryCtaLabel)}
+                      </a>`
+                          : ""
+                      }
                     </div>`
                   : ""
               }

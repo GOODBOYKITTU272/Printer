@@ -9,6 +9,7 @@ import {
 } from "@/lib/db";
 import { sendPrinterAlertEmail } from "@/lib/email";
 import { getPublicPortalUrl } from "@/lib/env";
+import { explainPrinterStatus } from "@/lib/format";
 import { failTimedOutPrintingJobs } from "@/lib/system-status";
 import type { PrinterHealth, PrinterId } from "@/types/print";
 
@@ -35,23 +36,38 @@ async function handleHardwareTransition(params: {
   next: PrinterHealth;
   appUrl: string;
 }) {
+  const printerLabel = PRINTER_LABELS[params.printerId];
+  const diagnosis = explainPrinterStatus(printerLabel, params.next, true);
   const checks: Array<{
     triggered: boolean;
     wasTriggered: boolean;
-    issueType: "paper_out" | "jam";
+    issueType: "paper_out" | "jam" | "offline";
     detail: string;
   }> = [
     {
       triggered: Boolean(params.next.paperOut),
       wasTriggered: Boolean(params.prev?.paperOut),
       issueType: "paper_out",
-      detail: params.next.detail || "Paper tray empty — refill A4 tray",
+      detail: `${diagnosis.summary} ${diagnosis.actionHint}`.trim(),
     },
     {
       triggered: Boolean(params.next.jammed),
       wasTriggered: Boolean(params.prev?.jammed),
       issueType: "jam",
-      detail: params.next.detail || "Paper jam detected inside printer",
+      detail: `${diagnosis.summary} ${diagnosis.actionHint}`.trim(),
+    },
+    {
+      triggered:
+        !params.next.online &&
+        !params.next.paperOut &&
+        !params.next.jammed,
+      wasTriggered:
+        params.prev !== null &&
+        !params.prev.online &&
+        !params.prev.paperOut &&
+        !params.prev.jammed,
+      issueType: "offline",
+      detail: `${diagnosis.summary} ${diagnosis.actionHint}`.trim(),
     },
   ];
 
@@ -67,7 +83,8 @@ async function handleHardwareTransition(params: {
       description: c.detail,
     });
     await sendPrinterAlertEmail({
-      printerLabel: PRINTER_LABELS[params.printerId],
+      printerId: params.printerId,
+      printerLabel,
       issueType: c.issueType,
       detail: c.detail,
       appUrl: params.appUrl,

@@ -13,9 +13,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { PrinterStatusCards } from "@/components/admin/AnalyticsWidgets";
+import { PrinterReconfirmDialog } from "@/components/operator/PrinterReconfirmDialog";
 import { ApplyWizzLogo } from "@/components/ui/ApplyWizzLogo";
 import { Button, Card, StatusBadge } from "@/components/ui/Primitives";
 import { PRINTER_LABELS } from "@/lib/constants";
+import { explainPrinterStatus } from "@/lib/format";
 import type {
   PrinterId,
   PrinterIssueRecord,
@@ -68,8 +70,12 @@ export default function OperatorConsolePage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [focusedPrinter, setFocusedPrinter] = useState<PrinterId | null>(null);
+  const [reconfirmPrinter, setReconfirmPrinter] = useState<PrinterId | null>(
+    null
+  );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<SystemStatusResponse | null> => {
     try {
       const [cRes, iRes, qRes] = await Promise.all([
         fetch("/api/operator/checklist", { cache: "no-store" }),
@@ -77,8 +83,13 @@ export default function OperatorConsolePage() {
         fetch("/api/operator/queue", { cache: "no-store" }),
       ]);
       if (cRes.status === 401) {
-        router.replace("/admin/login");
-        return;
+        const nextUrl = `${window.location.pathname}${window.location.search}`;
+        const emailHint = new URLSearchParams(window.location.search).get(
+          "email"
+        );
+        const loginUrl = `/admin/login?next=${encodeURIComponent(nextUrl)}${emailHint ? `&email=${encodeURIComponent(emailHint)}` : ""}`;
+        router.replace(loginUrl);
+        return null;
       }
       if (cRes.ok) {
         const c = await cRes.json();
@@ -95,16 +106,30 @@ export default function OperatorConsolePage() {
       }
       if (qRes.ok) {
         const q = await qRes.json();
-        setSystemStatus(q.systemStatus ?? null);
+        const status = (q.systemStatus ?? null) as SystemStatusResponse | null;
+        setSystemStatus(status);
         setPendingApprovals(q.pendingApprovals ?? []);
+        return status;
       }
+      return null;
     } finally {
       setLoading(false);
     }
   }, [router]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 0);
+    const t = setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const checkPrinter = params.get("checkPrinter");
+      const response = params.get("response");
+      if (checkPrinter === "hp_m208dw" || checkPrinter === "epson_l8050") {
+        setFocusedPrinter(checkPrinter);
+        if (response === "physically_on") {
+          setReconfirmPrinter(checkPrinter);
+        }
+      }
+      void load();
+    }, 0);
     return () => clearTimeout(t);
   }, [load]);
 
@@ -230,8 +255,89 @@ export default function OperatorConsolePage() {
     router.replace("/admin/login");
   }
 
+  async function handleConfirmedTurnedOn(printerId: PrinterId) {
+    setBusyId(`turnon-${printerId}`);
+    setMsg(null);
+    setErrMsg(null);
+    try {
+      const openForPrinter = issues.filter(
+        (i) => i.printer_id === printerId && i.status !== "resolved"
+      );
+      await Promise.all(
+        openForPrinter.map((i) =>
+          fetch("/api/operator/issues", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: i.id, status: "resolved" }),
+          })
+        )
+      );
+      const fresh = await load();
+      const health = printerId === "hp_m208dw" ? fresh?.hp : fresh?.epson;
+      const onlineNow = Boolean(fresh?.agentOnline && health?.online);
+      const label = PRINTER_LABELS[printerId];
+      if (onlineNow) {
+        setMsg(`Confirmed! ${label} is back Online and Ready ✓`);
+      } else {
+        const diag = explainPrinterStatus(label, health, Boolean(fresh?.agentOnline));
+        setErrMsg(
+          `Noted you turned ${label} ON, but the portal still sees it Offline: ${diag.summary} ${diag.actionHint} If it is steady ON right now, tap "No — Printer IS ON Physically".`
+        );
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDiscrepancyConfirm(printerId: PrinterId, note: string) {
+    setMsg(null);
+    setErrMsg(null);
+    const label = PRINTER_LABELS[printerId];
+    const health =
+      printerId === "hp_m208dw" ? systemStatus?.hp : systemStatus?.epson;
+    const diag = explainPrinterStatus(
+      label,
+      health,
+      Boolean(systemStatus?.agentOnline)
+    );
+    const report = [
+      `Operator reconfirmed ${label} is physically ON (power, ITS Wi-Fi/cable & tray OK), but portal reports Offline.`,
+      `Portal reason: ${diag.summary}`,
+      note ? `Operator note: ${note}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const res = await fetch("/api/operator/issues", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        printerId,
+        issueType: "offline",
+        escalationTag: "discrepancy",
+        description: report.slice(0, 395),
+      }),
+    });
+    if (res.ok) {
+      setReconfirmPrinter(null);
+      setMsg(
+        `Physical-ON mismatch escalated to Manisha & IT ✓ Next step: ${diag.actionHint}`
+      );
+      await load();
+    } else {
+      setErrMsg("Could not escalate mismatch right now.");
+    }
+  }
+
   const waitingCount =
     (systemStatus?.hpQueueCount ?? 0) + (systemStatus?.epsonQueueCount ?? 0);
+
+  const printersNeedingCheck: PrinterId[] = (
+    ["hp_m208dw", "epson_l8050"] as PrinterId[]
+  ).filter((pid) => {
+    const h = pid === "hp_m208dw" ? systemStatus?.hp : systemStatus?.epson;
+    return !systemStatus?.agentOnline || !h?.online || focusedPrinter === pid;
+  });
 
   return (
     <div className="min-h-[100dvh] bg-[#F5F5F5]">
@@ -270,6 +376,86 @@ export default function OperatorConsolePage() {
         ) : (
           <>
             <PrinterStatusCards systemStatus={systemStatus} />
+
+            {printersNeedingCheck.length > 0 && (
+              <Card className="border-amber-200 bg-amber-50/70 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-amber-900">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                    Printer Check &amp; Shift Feedback
+                  </div>
+                  <span className="text-[11px] text-amber-800">
+                    Confirm physical state so employees are never stuck waiting
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {printersNeedingCheck.map((pid) => {
+                    const label = PRINTER_LABELS[pid];
+                    const health =
+                      pid === "hp_m208dw"
+                        ? systemStatus?.hp
+                        : systemStatus?.epson;
+                    const diag = explainPrinterStatus(
+                      label,
+                      health,
+                      Boolean(systemStatus?.agentOnline)
+                    );
+                    const isOnlineNow = Boolean(
+                      systemStatus?.agentOnline && health?.online
+                    );
+
+                    return (
+                      <div
+                        key={pid}
+                        className="rounded-xl bg-white border border-amber-200 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="font-bold text-[#0F172A] flex items-center gap-2">
+                            <span>{label}</span>
+                            <StatusBadge tone={isOnlineNow ? "success" : "error"}>
+                              {isOnlineNow ? "Ready Now" : "Portal Sees Offline"}
+                            </StatusBadge>
+                          </div>
+                          <p className="text-[#334155] font-medium">
+                            {diag.summary}
+                          </p>
+                          {!isOnlineNow && (
+                            <p className="text-[#64748B]">
+                              Check: {diag.actionHint}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={busyId === `turnon-${pid}`}
+                            onClick={() => void handleConfirmedTurnedOn(pid)}
+                            className="text-xs px-3 py-1.5"
+                          >
+                            {busyId === `turnon-${pid}`
+                              ? "Checking..."
+                              : "Yes, It Was OFF — Turned ON"}
+                          </Button>
+                          {!isOnlineNow && (
+                            <Button
+                              type="button"
+                              variant="danger"
+                              onClick={() => setReconfirmPrinter(pid)}
+                              className="text-xs px-3 py-1.5"
+                            >
+                              No — Printer IS ON Physically
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            )}
 
             {/* Live Queue Count + Quick Paper Refill */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -589,6 +775,18 @@ export default function OperatorConsolePage() {
           </>
         )}
       </main>
+
+      {reconfirmPrinter && (
+        <PrinterReconfirmDialog
+          printerId={reconfirmPrinter}
+          systemStatus={systemStatus}
+          onClose={() => setReconfirmPrinter(null)}
+          onRecheckLive={load}
+          onConfirmDiscrepancy={(note) =>
+            handleDiscrepancyConfirm(reconfirmPrinter, note)
+          }
+        />
+      )}
     </div>
   );
 }

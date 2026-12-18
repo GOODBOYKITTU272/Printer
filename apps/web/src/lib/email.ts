@@ -14,7 +14,7 @@ import {
 import { getTimeBasedPrintMessage } from "@/lib/greetings";
 import { recordLocalEmailOutbox, recordLocalOtp } from "@/lib/local-db";
 import { getActiveShiftOperator } from "@/lib/reporting-period";
-import type { PrintJobRecord } from "@/types/print";
+import type { PrinterId, PrintJobRecord } from "@/types/print";
 
 let cachedGraphToken: { token: string; expiresAtMs: number } | null = null;
 
@@ -435,24 +435,38 @@ export async function sendAdminApprovalAlert(
 
 export async function sendPrinterAlertEmail(params: {
   printerLabel: string;
+  printerId?: PrinterId | "general";
   issueType: string;
   detail: string;
   appUrl: string;
   reportedBy?: string;
+  escalationTag?: "standard" | "discrepancy";
 }): Promise<void> {
+  const isDiscrepancy = params.escalationTag === "discrepancy";
   const recipients = new Set<string>([OPERATIONS_MANAGER_EMAIL]);
   const activeShift = getActiveShiftOperator();
-  if (activeShift.email) {
+  if (!isDiscrepancy && activeShift.email) {
     recipients.add(activeShift.email.toLowerCase());
   }
 
-  const subject = `Printer Attention Needed: ${params.printerLabel} (${params.issueType.replace("_", " ")})`;
+  const subject = isDiscrepancy
+    ? `[URGENT MISMATCH] Printer is ON physically but Portal shows Offline: ${params.printerLabel}`
+    : `Printer Attention Needed: ${params.printerLabel} (${params.issueType.replace("_", " ")})`;
+
+  const printerParam = params.printerId ? encodeURIComponent(params.printerId) : "";
 
   for (const recipient of recipients) {
     const isOperatorRecipient = recipient !== OPERATIONS_MANAGER_EMAIL;
+    const operatorQuery = printerParam
+      ? `checkPrinter=${printerParam}&email=${encodeURIComponent(recipient)}`
+      : `email=${encodeURIComponent(recipient)}`;
     const ctaHref = isOperatorRecipient
-      ? `${params.appUrl}/operator`
+      ? `${params.appUrl}/operator?${operatorQuery}&response=off_turned_on`
       : `${params.appUrl}/admin/operations`;
+    const secondaryCtaHref =
+      isOperatorRecipient && printerParam
+        ? `${params.appUrl}/operator?${operatorQuery}&response=physically_on`
+        : undefined;
 
     if (isLocalMode()) {
       recordLocalEmailOutbox({
@@ -471,30 +485,39 @@ export async function sendPrinterAlertEmail(params: {
         to: recipient,
         subject,
         html: renderEmailLayout({
-          badgeLabel: "PRINTER ALERT",
-          badgeBg: "#DC2626",
+          badgeLabel: isDiscrepancy ? "PHYSICAL MISMATCH" : "PRINTER ALERT",
+          badgeBg: isDiscrepancy ? "#B45309" : "#DC2626",
           badgeColor: "#FFFFFF",
-          headline: `${params.printerLabel} needs attention`,
-          introHtml:
-            "Please check the office printer right away so queued employee prints do not stall.",
+          headline: isDiscrepancy
+            ? `${params.printerLabel} shows Offline on portal, but Operator confirmed it is ON`
+            : `${params.printerLabel} needs attention`,
+          introHtml: isDiscrepancy
+            ? "The active shift assistant verified the printer is physically ON, yet ApplyWizz Snap still sees it offline. Please coordinate IT check on DESKTOP-3MHL200 / office Wi-Fi."
+            : isOperatorRecipient
+              ? `<strong>${escapeHtml(params.printerLabel)}</strong> appears <strong>Offline / not ready</strong>. Check the machine right now: if it is switched OFF, turn it ON; or tap below directly into your account to confirm what you see.`
+              : `Please check the office printer right away so queued employee prints do not stall.${activeShift.label ? ` (${escapeHtml(activeShift.label)} notified for active shift.)` : ""}`,
           detailsHtml: renderDetailTable(
             [
               ["Printer", params.printerLabel],
               ["Issue", params.issueType.replace("_", " ")],
-              ["Details", params.detail],
+              ["Plain-English Reason", params.detail],
               [
                 "Reported By",
                 params.reportedBy || "Automated Printer Sensor",
               ],
             ],
-            { highlightLastRowAsError: false }
+            { highlightLastRowAsError: isDiscrepancy }
           ),
           ctaLabel: isOperatorRecipient
-            ? "Open Operator Console →"
+            ? "Yes, It Was OFF — Turned ON →"
             : "Open Operations Feed →",
           ctaHref,
+          secondaryCtaLabel: secondaryCtaHref
+            ? "No, It IS ON Physically →"
+            : undefined,
+          secondaryCtaHref,
           footerNote:
-            "ApplyWizz Snap • Automatic shift alert for paper-out, jams, or operator escalations.",
+            "ApplyWizz Snap • Automatic shift alert & operator feedback loop for paper-out, offline, jams, or physical mismatches.",
         }),
       });
     } catch (err) {

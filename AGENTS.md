@@ -1,9 +1,14 @@
 # Agent Instructions (AGENTS.md)
 
 ## Project Context
-**ApplyWizz QR Print** is a zero-Wi-Fi office QR printing platform for **ApplyWizz** (`@applywizz.ai`).
-- **Cloud Portal:** Next.js 15 (App Router, TypeScript, Tailwind CSS) + Supabase (PostgreSQL + Private Storage) + Google Sheets API (`Employees` & `PrintLogs`) + Email OTP (`@applywizz.ai` with 30-day trusted device session).
-- **Local Print Agent:** Python 3.11+ service running on the office Windows PC on the `ITS` network, dispatching jobs to **HP LaserJet M208dw** (B&W + Auto Duplex) and **Epson EcoTank L8050** (Color, Single-sided only).
+**ApplyWizz Snap** (`https://snap.applywizz.ai`, tagline *Scan. Print. Collect.*) is a zero-Wi-Fi office QR printing platform for **ApplyWizz** (`@applywizz.ai`).
+- **Cloud Portal:** Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS 4) + Supabase (PostgreSQL + Private Storage) + SQLite local fallback (`local-db.ts`) + Email OTP (`@applywizz.ai` with 30-day trusted device session).
+- **4-Role Hierarchy & Shifts (IST):**
+  - `super_admin` (`Shyam`, `Jagan`, `Rama Krishna`): Unlimited printing, full admin & policy controls.
+  - `operations_admin` (`Manisha`): Unlimited printing, receives all `> 30` page approval alerts, physical-mismatch alerts, and printer alerts (`24/7`).
+  - `operator` (`Ranjith Kumar` Morning `9:00 AM–5:00 PM IST`, `Raju Devulapally` Night `8:00 PM–5:00 AM IST`): Can approve `11–30` page jobs, log refills, and confirm printer ON/OFF state.
+  - `user` (all active `@applywizz.ai` employees): Instant print up to `10` pages per job (`Selected Pages * Copies <= 10`).
+- **Local Print Agent:** Python 3.12 service (`windows-agent/`) running on the office Windows PC (`DESKTOP-3MHL200`) on the `ITS` network, dispatching A4 jobs via SumatraPDF to **HP LaserJet M208dw** (B&W + Auto Duplex) and **Epson EcoTank L8050** (Color, Single-sided only).
 
 ---
 
@@ -33,9 +38,10 @@ Inspect existing components, types, and utilities before creating new ones.
 ## Hardware & Domain Invariants (Never Break)
 1. **Epson EcoTank L8050 is Single-Sided Only:** Never pass duplex flags to the Epson L8050; force `sides = 'single'` in both the UI and server/agent for Color jobs (and any Epson fallback job) so Windows never opens a manual-flip modal dialog.
 2. **HP LaserJet M208dw is B&W + Auto Duplex:** Route Black & White jobs to HP M208dw with `single` or `double` support.
-3. **> 10 Pages Admin Approval:** Whenever `selected_page_count * copies > 10`, job status MUST enter `pending_approval` (never `queued`).
-4. **ApplyWizz Email Gate:** Enforce `@applywizz.ai` domain AND live `Active = TRUE` in Google Sheets `Employees` tab (never trust a 30-day session cookie without re-checking active status at job submission).
-5. **Zero File Retention:** Delete uploaded files from Supabase Storage and Windows `temp/` immediately upon `completed` or `rejected` status.
+3. **> 10 Pages Approval & Tiered Routing:** Whenever `selected_page_count * copies > 10`, normal employees & operators must enter `pending_approval` (`11–30` pages: Operator or Manisha/Leadership can approve; `> 30` pages: Manisha/Leadership only).
+4. **ApplyWizz Email Gate:** Enforce `@applywizz.ai` domain AND active employee status before issuing jobs.
+5. **Zero File Retention (with Option A 15-Min Failed Retry):** Delete uploaded files immediately upon `completed` or `rejected` status; retain `failed` files for 15 minutes max for one-click retry, then purge via cron.
+6. **Plain-English Diagnostics & Mandatory Operator Reconfirmation:** Never show cryptic error strings (`Unreachable on ITS LAN`, `WorkOffline`, numeric status codes) without a plain-English explanation (`explainPrinterStatus`). When a printer transitions `Offline`, notify the active IST shift assistant + Manisha with direct deep-links into `/operator`. If an operator says the printer is physically ON while the portal shows Offline, require completion of the 3-step physical Reconfirmation Dialog before escalating a `[PHYSICAL MISMATCH]` alert to Manisha/IT.
 
 ---
 
@@ -70,7 +76,7 @@ npm test
 pip install -r requirements.txt
 python agent.py --check-printers
 python agent.py
-pytest
+pytest -q
 ```
 
 ---

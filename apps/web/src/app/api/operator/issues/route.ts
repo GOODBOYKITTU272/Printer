@@ -23,6 +23,7 @@ const CreateIssueSchema = z.object({
     "other",
   ]),
   description: z.string().min(3).max(400),
+  escalationTag: z.enum(["standard", "discrepancy"]).optional(),
 });
 
 const PatchIssueSchema = z.object({
@@ -63,11 +64,13 @@ export async function POST(req: Request) {
       ? "Office Paper / General"
       : PRINTER_LABELS[parsed.data.printerId];
   void sendPrinterAlertEmail({
+    printerId: parsed.data.printerId,
     printerLabel,
     issueType: parsed.data.issueType,
     detail: parsed.data.description.trim(),
     appUrl: getPublicPortalUrl(req),
     reportedBy: `${actor.name} (${actor.email})`,
+    escalationTag: parsed.data.escalationTag || "standard",
   });
 
   return NextResponse.json({ ok: true, issue });

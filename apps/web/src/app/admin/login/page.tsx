@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Lock, Mail } from "lucide-react";
@@ -21,6 +21,13 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const rawEmail = new URLSearchParams(window.location.search).get("email");
+    if (!rawEmail || !rawEmail.includes("@")) return;
+    const t = setTimeout(() => setEmail(rawEmail), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   async function handleSendOtp() {
     setError(null);
@@ -62,10 +69,18 @@ export default function AdminLoginPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Invalid OTP.");
 
+      const rawNext = new URLSearchParams(window.location.search).get("next");
+      const safeNext =
+        rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
+          ? rawNext
+          : null;
+
       if (data.canAccessAdmin) {
-        router.replace("/admin");
+        router.replace(safeNext || "/admin");
       } else if (data.canAccessOperator) {
-        router.replace("/operator");
+        const safeOpNext =
+          safeNext && safeNext.startsWith("/operator") ? safeNext : "/operator";
+        router.replace(safeOpNext);
       } else {
         setError(
           "Your account does not have Admin or Operator console permissions."

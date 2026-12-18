@@ -4,6 +4,7 @@ import React from "react";
 import { Card, StatusBadge } from "@/components/ui/Primitives";
 import type { AnalyticsSummary } from "@/lib/analytics";
 import { formatRupeesFromPaise } from "@/lib/print-cost";
+import { explainPrinterStatus } from "@/lib/format";
 import type { SystemStatusResponse } from "@/types/print";
 
 export function AnalyticsOverview({
@@ -248,9 +249,15 @@ export function PrinterStatusCards({
           B&amp;W + Auto Duplex ({systemStatus?.hpQueueCount ?? 0} queued)
         </div>
         <div className="text-xs text-[#64748B]">
-          {systemStatus?.hp.pageCount
-            ? `Lifetime counter: ${systemStatus.hp.pageCount.toLocaleString("en-IN")} pages`
-            : systemStatus?.hp.detail}
+          {systemStatus && (!systemStatus.agentOnline || !systemStatus.hp.online)
+            ? explainPrinterStatus(
+                "HP LaserJet M208dw",
+                systemStatus.hp,
+                systemStatus.agentOnline
+              ).summary
+            : systemStatus?.hp.pageCount
+              ? `Lifetime counter: ${systemStatus.hp.pageCount.toLocaleString("en-IN")} pages`
+              : systemStatus?.hp.detail}
         </div>
       </Card>
 
@@ -267,7 +274,13 @@ export function PrinterStatusCards({
           Color Single-sided ({systemStatus?.epsonQueueCount ?? 0} queued)
         </div>
         <div className="text-xs text-[#64748B]">
-          {systemStatus?.epson.detail}
+          {systemStatus && (!systemStatus.agentOnline || !systemStatus.epson.online)
+            ? explainPrinterStatus(
+                "Epson EcoTank L8050",
+                systemStatus.epson,
+                systemStatus.agentOnline
+              ).summary
+            : systemStatus?.epson.detail}
         </div>
       </Card>
     </div>
